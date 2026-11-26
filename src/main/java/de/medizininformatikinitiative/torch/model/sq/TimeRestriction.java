@@ -33,6 +33,19 @@ public interface TimeRestriction extends Filter {
         }
     }
 
+    /**
+     * @param mapping the mapping of the restricted criterion
+     * @return the search parameter of the mapping's time restriction
+     * @throws MappingException if the mapping has no time restriction parameter, so the criterion cannot be restricted
+     */
+    private static String searchParameter(Mapping mapping) throws MappingException {
+        if (mapping.timeRestrictionParameter() == null) {
+            throw new MappingException("Time restriction mapping for mapping with key `%s` was not found."
+                    .formatted(mapping.key()));
+        }
+        return mapping.timeRestrictionParameter();
+    }
+
     private static LocalDate parseLocalDate(String name, String s) {
         try {
             return LocalDate.parse(s);
@@ -49,7 +62,7 @@ public interface TimeRestriction extends Filter {
 
         @Override
         public List<ExpandedFilter> expand(MappingContext mappingContext, Mapping mapping) throws MappingException {
-            return List.of(new ExpandedDateComparatorFilter(mapping.timeRestrictionParameter(), LESS_EQUAL, end));
+            return List.of(new ExpandedDateComparatorFilter(searchParameter(mapping), LESS_EQUAL, end));
         }
     }
 
@@ -61,7 +74,7 @@ public interface TimeRestriction extends Filter {
 
         @Override
         public List<ExpandedFilter> expand(MappingContext mappingContext, Mapping mapping) throws MappingException {
-            return List.of(new ExpandedDateComparatorFilter(mapping.timeRestrictionParameter(), GREATER_EQUAL, start));
+            return List.of(new ExpandedDateComparatorFilter(searchParameter(mapping), GREATER_EQUAL, start));
         }
     }
 
@@ -74,7 +87,7 @@ public interface TimeRestriction extends Filter {
 
         @Override
         public List<ExpandedFilter> expand(MappingContext mappingContext, Mapping mapping) throws MappingException {
-            return List.of(new ExpandedDateRangeFilter(mapping.timeRestrictionParameter(), start, end));
+            return List.of(new ExpandedDateRangeFilter(searchParameter(mapping), start, end));
         }
     }
 }
