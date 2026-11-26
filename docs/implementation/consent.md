@@ -244,6 +244,44 @@ Consent is enforced at two points in the extraction pipeline — both before res
 
 Core resources (resources outside the patient compartment) are not consent-filtered.
 
+### Inclusion Criteria Check <Badge type="warning" text="Experimental"/>
+
+If `TORCH_INCLUSIONCONSENTCHECK_ENABLED` is set, TORCH also removes patients from a batch, before direct load, if
+none of the resources fulfilling an inclusion criterion group lies inside their consent window. The removed patients
+appear in the [Patient Exclusions](../api/diagnostics.md#patient-exclusions) diagnostic with stage `INCLUSION_CONSENT`. The inclusion
+criteria are translated into FHIR search queries once, when the job is created, and stored as `inclusion-queries.json`
+in the job directory, so all batches of a job, also after a restart, use the same queries. The FHIR server compares
+the consent dates using the search parameters of `type_to_consent_search_param.json`. TORCH checks the queried search parameters
+against the FHIR server's CapabilityStatement, because Blaze ignores unknown search parameters. For details and
+limitations, see [`TORCH_INCLUSIONCONSENTCHECK_ENABLED`](../configuration.md#torch-inclusionconsentcheck-enabled).
+
+The inclusion criteria are OR-groups combined with AND. The check counts a patient's resources that match a group inside
+the consent window. A consented extraction is a binary gate, not cohort logic: the consent calculation decides whether a
+patient's consent is given, independent of how the consent criteria are combined. So the check applies one rule:
+
+- **Groups of consent criteria only** are not checked. They involve no clinical data that could lie outside the consent
+  window; the consent calculation decides them.
+- **Groups of clinical criteria only** are checked against the consent window.
+- **Groups that mix consent and clinical criteria** are rejected on submission, whether the consent codes are required
+  (`.8`, `.6`), optional retrospective modifiers (`.45`, `.46`) or missing from `consent-code-config.json`. A consent
+  criterion ORed with a clinical one has no meaning under the consent gate. Put consent criteria into their own group.
+
+To request the retrospective modifiers optionally, OR them with `.6` in a consent-only group:
+`[Einwilligung .8]` AND `[Einwilligung .6 OR .46 OR .45]`.
+
+| Inclusion criteria (OR-groups joined by AND)                            | Result                                       | Why                                                          |
+|-------------------------------------------------------------------------|----------------------------------------------|--------------------------------------------------------------|
+| `[Diagnose E11]` AND `[Einwilligung .8, .6]`                            | E11 group checked, consent group not checked | The consent group has no clinical data                       |
+| `[Einwilligung .8]` AND `[Einwilligung .6 OR .46 OR .45]`               | Not checked                                  | Only consent criteria, no clinical data                      |
+| `[Einwilligung .46]`                                                    | Not checked                                  | Only consent criteria, no clinical data                      |
+| `[Einwilligung .8, .6 OR Diagnose E11]`                                 | Rejected on submission                       | Mixes consent and clinical criteria                          |
+| `[Geschlecht female OR Einwilligung .8, .6]`                            | Rejected on submission                       | Mixes consent and clinical criteria                          |
+| `[Einwilligung .46 OR Diagnose E11]`                                    | Rejected on submission                       | Mixes consent and clinical criteria                          |
+| `[Einwilligung <code not in consent-code-config.json> OR Diagnose E11]` | Rejected on submission                       | Mixes consent and clinical criteria                          |
+
+`Einwilligung .8, .6` stands for the consent criteria of `.8` and `.6` in the group; whether they are one criterion with
+two codes or two criteria makes no difference.
+
 ---
 
 ## 7. Integration with CRTDL
@@ -373,7 +411,7 @@ sections 2 and 5):
 }
 ```
 
-The consent check uses a specific date field per FHIR resource type to determine whether a resource falls within the patient's consent window. If no field is configured for a resource type, all resources of that type are considered consented (see [type_to_consent.json](https://github.com/medizininformatik-initiative/torch/blob/main/mappings/type_to_consent.json)).
+The consent check uses a specific date field per FHIR resource type to determine whether a resource falls within the patient's consent window. The search parameter that searches this field, configured in [type_to_consent_search_param.json](https://github.com/medizininformatik-initiative/torch/blob/main/mappings/type_to_consent_search_param.json), is used to check inclusion criteria against the consent window on the FHIR server. The FHIR server compares consent boundaries as UTC days, so a resource timestamped within a few hours of a boundary may be judged differently than by the extraction's consent filter, which uses the date as written in the resource. If no field is configured for a resource type, all resources of that type are considered consented (see [type_to_consent.json](https://github.com/medizininformatik-initiative/torch/blob/main/mappings/type_to_consent.json)).
 
 ---
 
@@ -383,6 +421,10 @@ The consent check uses a specific date field per FHIR resource type to determine
   codes and ignores their Boolean combination — the co-occurrence and period logic described above is applied instead.
 - Consent records must be **up-to-date** and accurately reflect patient permissions.
 - Only the codes listed in `consent-code-config.json` are evaluated — all others are ignored.
+- The time restriction and filters of a consent criterion are not evaluated, neither by the consent calculation nor by
+  the [Inclusion Criteria Check](#inclusion-criteria-check). A group like
+  `[Einwilligung .6 with time restriction]` is treated like the same group without the time
+  restriction.
 - The shipped default config supports the MII FDPG-Project (Zentrale Analyse) consent codes; other use cases may
   are currently not supported.
 - TORCH treats all data in the FHIR server as MDAT (Medizinische Daten).

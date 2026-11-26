@@ -123,10 +123,9 @@ public record Criterion(ContextualConcept concept, List<Filter> filters) {
                 throw new ExpansionLimitExceededException(concept, MAX_EXPANDED_CRITERIA);
             }
         }
-        var expandedFilterMatrix = ListUtils.cartesianProduct(filterAlternatives);
-        return expandedFilterMatrix.isEmpty()
-                ? List.of(expandedCriterion(mapping, contextualTermCode.termCode()))
-                : expandedFilterMatrix.stream()
+        // unlike Flare, a filter without alternatives yields no criteria instead of a criterion without any filters;
+        // without filters, the product is the single empty combination
+        return ListUtils.cartesianProduct(filterAlternatives).stream()
                 .map(expandedFilters -> expandedCriterion(mapping, contextualTermCode.termCode())
                         .appendFilters(expandedFilters))
                 .toList();
