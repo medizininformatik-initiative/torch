@@ -83,7 +83,7 @@ several `activeBatch` entries. Each `activeBatch` is itself a nested extension:
 | Sub-extension | Type     | Meaning                                                                                                                |
 |----------------|----------|--------------------------------------------------------------------------------------------------------------------------|
 | `batchId`      | `string` | The batch's UUID                                                                                                         |
-| `stage`        | `string` | Its current pipeline stage: `CONSENT_FETCH`, `DIRECT_LOAD`, `REFERENCE_RESOLVE`, `CASCADING_DELETE`, or `COPY_REDACT`    |
+| `stage`        | `string` | Its current pipeline stage: `CONSENT_FETCH`, `INCLUSION_CONSENT`, `DIRECT_LOAD`, `REFERENCE_RESOLVE`, `CASCADING_DELETE`, or `COPY_REDACT` |
 
 A batch's `activeBatch` entry can be briefly missing even while it's `IN_PROGRESS` — e.g. right after a restart,
 before it has resumed processing and reported a stage.

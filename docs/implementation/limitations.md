@@ -94,6 +94,11 @@ Even so, interoperability is not guaranteed across all vendor-specific FHIR impl
 
 Large extractions are also constrained by the performance and feature set of the connected FHIR server.
 
+The experimental [inclusion criteria check](consent.md#inclusion-criteria-check) sends one batch bundle per patient
+with one entry per OR-joined query and consent period of that patient. The 1000-search limit applies to each criterion
+before joining; the number of criteria, criterion groups and consent periods is not limited, so neither is the size of
+these bundles.
+
 ## Known feature gaps
 
 The following capabilities are currently not available in TORCH:

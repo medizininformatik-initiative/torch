@@ -337,6 +337,24 @@ class CriterionTest {
                 .isInstanceOf(ValueMappingNotFoundException.class);
             }
 
+            static Stream<TimeRestriction> timeRestrictions() {
+                return Stream.of(new TimeRestriction.OpenStart(LocalDate.of(2021, 1, 1)),
+                        new TimeRestriction.OpenEnd(LocalDate.of(2021, 1, 1)),
+                        new TimeRestriction.Interval(LocalDate.of(2021, 1, 1), LocalDate.of(2021, 12, 31)));
+            }
+
+            @ParameterizedTest
+            @MethodSource("timeRestrictions")
+            @DisplayName("time restriction mapping not found")
+            void timeRestrictionMappingNotFound(TimeRestriction timeRestriction) throws Exception {
+                when(mappingContext.findMapping(CONTEXTUAL_TERM_CODE)).thenReturn(mapping);
+
+                assertThatThrownBy(() -> Criterion.of(CONTEXTUAL_CONCEPT).appendTimeRestrictionFilter(timeRestriction)
+                        .expand(mappingContext))
+                .isInstanceOf(MappingException.class)
+                .hasMessageContaining("Time restriction");
+            }
+
             @Test
             @DisplayName("attribute mapping not found")
             void attributeMappingNotFound() throws Exception {
@@ -512,6 +530,17 @@ class CriterionTest {
                 assertThat(criteria).containsExactly(
                         expandedCriterion.appendFilter(new ExpandedConceptFilter("verification-status", CONFIRMED)),
                         expandedCriterion.appendFilter(new ExpandedConceptFilter("verification-status", UNCONFIRMED)));
+            }
+
+            @Test
+            @DisplayName("one fixed criterion without concepts expands to no criteria instead of dropping its filters")
+            void oneFixedCriterion_NoConcepts() throws Exception {
+                when(mappingContext.findMapping(CONTEXTUAL_TERM_CODE)).thenReturn(mapping
+                        .withFixedCriteria(new FixedCriterion(FixedCriterionType.CODING, "verification-status", List.of(), null)));
+
+                var criteria = Criterion.of(CONTEXTUAL_CONCEPT).expand(mappingContext);
+
+                assertThat(criteria).isEmpty();
             }
 
             @Test

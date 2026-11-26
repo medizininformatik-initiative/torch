@@ -14,12 +14,13 @@ Detailed reference. Read when working on the request lifecycle, extraction pipel
 ## Extraction pipeline (`ExtractDataService`)
 For each patient batch, the reactive pipeline runs:
 1. **Consent resolution** — `ConsentHandler` computes per-patient consent periods; patients without a valid period are filtered out (skips batch if none consent). Skipped when `torch.disableConsentCalculation` is set or the CRTDL has no consent codes; all patients are then treated as fully consented.
-2. **Patient compartment load** — `DirectResourceLoader` fetches resources directly from FHIR.
-3. **Reference resolution** — `ReferenceResolver` resolves cross-resource references.
-4. **Cascading delete** — `CascadingDelete` removes resources whose must-have constraints are violated.
-5. **Post-cascade must-have check** — removes patients whose direct-load groups have unmet must-haves.
-6. **Copy + Redact** — `BatchCopierRedacter` applies StructureDefinition-driven attribute filters.
-7. **Write NDJSON** — `ResultFileManager` persists per-batch and core output files.
+2. **Inclusion consent check** — if `torch.inclusion-consent-check.enabled` is set and consent is resolved, `InclusionConsentChecker` removes patients whose inclusion criteria are only met by resources outside their consent periods, counting the job's translated inclusion queries per patient on the FHIR server (skips batch if no patient remains). Own stage `INCLUSION_CONSENT`.
+3. **Patient compartment load** — `DirectResourceLoader` fetches resources directly from FHIR.
+4. **Reference resolution** — `ReferenceResolver` resolves cross-resource references.
+5. **Cascading delete** — `CascadingDelete` removes resources whose must-have constraints are violated.
+6. **Post-cascade must-have check** — removes patients whose direct-load groups have unmet must-haves.
+7. **Copy + Redact** — `BatchCopierRedacter` applies StructureDefinition-driven attribute filters.
+8. **Write NDJSON** — `ResultFileManager` persists per-batch and core output files.
 
 `ExtractDataService.processCore()` runs the same stages without consent on non-patient resources; an unmet must-have of a directly loaded group there fails the job (`FAILED`) instead of excluding patients.
 
@@ -29,7 +30,7 @@ Diagnostics are recorded per batch in `BatchDiagnostics`: `BatchExclusions` coll
 - **CRTDL** (`model/crtdl/`) — JSON input with `cohortDefinition` (structured query) and `dataExtraction` (attribute groups per resource type). `CrtdlValidatorService` validates → `AnnotatedCrtdl`.
 - **AnnotatedCrtdl / AnnotatedAttributeGroup** — enriched CRTDL with StructureDefinition metadata resolved and attached; produced once at job creation, reused across all batches.
 - **StructureDefinitionHandler** — loads all FHIR StructureDefinition JSON from `ontology/structureDefinitions/` at startup.
-- **JobPersistenceService** — in-memory `ConcurrentHashMap` job registry backed by on-disk JSON (`output/<jobId>/job.json`); jobs recovered from disk on restart. On job completion `DiagnosticsStore` merges the per-batch diagnostics into `output/<jobId>/reports/`:
+- **JobPersistenceService** — in-memory `ConcurrentHashMap` job registry backed by on-disk JSON (`output/<jobId>/job.json`); jobs recovered from disk on restart. If the inclusion consent check is enabled, the inclusion criteria are translated once at job creation into `output/<jobId>/inclusion-queries.json` (kept out of `job.json`, which is rewritten on every update) and cached in memory per running job. On job completion `DiagnosticsStore` merges the per-batch diagnostics into `output/<jobId>/reports/`:
   - `patient-exclusions.csv`, `resource-exclusions.csv` — one row per excluded patient or resource.
   - `raw-provisions.csv`, `final-periods.csv`, `consent-considered-resources.csv`, `consent-conflicts.csv` — consent diagnostics.
   - `job-summary.json` — FHIR OperationOutcome with job-level totals, stage timings, and exclusion counts.

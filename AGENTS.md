@@ -47,7 +47,7 @@ For the request lifecycle, the extraction pipeline and the external services in 
   `ProcessCohortWorkUnit`, `ProcessBatchWorkUnit` and `ProcessCoreWorkUnit`. Jobs live in memory and in
   `output/<jobId>/job.json` and are recovered on restart.
 * **Cohort query** — `torch.useCql` selects CQL (`CqlClient`, Blaze `$evaluate-measure`) or Flare.
-* **Extraction** — `ExtractDataService` runs per batch: consent → compartment load (`DirectResourceLoader`)
+* **Extraction** — `ExtractDataService` runs per batch: consent → inclusion consent check (`InclusionConsentChecker`, optional) → compartment load (`DirectResourceLoader`)
   → reference resolution (`ReferenceResolver`) → cascading delete (`CascadingDelete`) → must-have check
   → copy/redact (`BatchCopierRedacter`) → NDJSON (`ResultFileManager`).
 * **Consent** — `ConsentHandler` → `ConsentFetcher` → `ConsentAdjuster` → `ConsentCalculator`.
