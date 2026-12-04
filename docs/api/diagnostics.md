@@ -21,7 +21,7 @@ consent violations or other reasons (see [Patient Exclusions](#patient-exclusion
 IDs were supplied directly instead of being determined by a cohort query. This is a single job-wide measurement, not
 a per-batch one, and is therefore not part of `Duration-Measurements`.
 - `Duration-Measurements`: the per-stage average and median amount of milliseconds it took each batch in the job to finish the stage.
-Stages are: `CONSENT_FETCH`, `DIRECT_LOAD`, `REFERENCE_RESOLVE`, `CASCADING_DELETE`, `COPY_REDACT`.
+Stages are: `CONSENT_FETCH`, `INCLUSION_CONSENT` (only with `TORCH_INCLUSIONCONSENTCHECK_ENABLED`), `DIRECT_LOAD`, `REFERENCE_RESOLVE`, `CASCADING_DELETE`, `COPY_REDACT`.
 
 ---
 
@@ -41,11 +41,11 @@ their corresponding resources will not be processed further and the patient is t
 
 ### Explanation
 
-| Column       | Description                                                                                             |
-|--------------|---------------------------------------------------------------------------------------------------------|
-| `Batch-ID`   | The ID of the batch in which the patient was part of                                                    |
-| `Stage`      | The stage at which the patient was excluded (one of `CONSENT_FETCH`, `DIRECT_LOAD`, `CASCADING_DELETE`) |
-| `Patient-ID` | The ID of the patient that was excluded                                                                 |
+| Column       | Description                                                                                                                  |
+|--------------|------------------------------------------------------------------------------------------------------------------------------|
+| `Batch-ID`   | The ID of the batch in which the patient was part of                                                                         |
+| `Stage`      | The stage at which the patient was excluded (one of `CONSENT_FETCH`, `INCLUSION_CONSENT`, `DIRECT_LOAD`, `CASCADING_DELETE`) |
+| `Patient-ID` | The ID of the patient that was excluded                                                                                      |
 
 
 In some cases it is not trivial to state a single reason why a patient was excluded. For example, if there are 10 resources

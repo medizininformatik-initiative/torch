@@ -9,6 +9,7 @@ import de.medizininformatikinitiative.torch.model.fhir.Query;
 import de.medizininformatikinitiative.torch.util.TimeUtils;
 import org.hl7.fhir.instance.model.api.IBaseResource;
 import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.CapabilityStatement;
 import org.hl7.fhir.r4.model.MeasureReport;
 import org.hl7.fhir.r4.model.OperationOutcome;
 import org.hl7.fhir.r4.model.Parameters;
@@ -20,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.ClientResponse;
@@ -158,6 +160,104 @@ public class DataStore {
                         "DATASTORE_05 Error while executing batch bundle query: {}", e.getMessage()));
     }
 
+
+    /**
+     * Counts the matches of each query in a single batch bundle.
+     *
+     * <p>Unlike plain searches, the entries of a batch bundle are not checked strictly by Blaze: unknown search
+     * params are silently ignored. Callers have to make sure the server supports every param, e.g. via
+     * {@link #capabilityStatement()}.
+     *
+     * <p>The bundle is sent again, like a failed request, if the request or an entry fails with a retryable status.
+     *
+     * @param queries the queries to count, without {@code _summary}
+     * @return the number of matches of each query, in the order of {@code queries}, or an error if the request or
+     * any entry fails
+     */
+    public Mono<List<Integer>> countBatch(List<Query> queries) {
+        if (queries.isEmpty()) {
+            return Mono.just(List.of());
+        }
+        var bundle = new Bundle().setType(Bundle.BundleType.BATCH);
+        queries.forEach(query -> bundle.addEntry().getRequest()
+                .setMethod(Bundle.HTTPVerb.GET)
+                .setUrl(Query.of(query.type(), query.params().appendParam("_summary", stringValue("count"))).encodedUrl()));
+        return client.post()
+                .uri("")
+                .header(HttpHeaders.CONTENT_TYPE, APPLICATION_FHIR_JSON)
+                .bodyValue(fhirContext.newJsonParser().encodeResourceToString(bundle))
+                .retrieve()
+                .bodyToMono(String.class)
+                .switchIfEmpty(Mono.error(() -> new DataStoreException("Count batch bundle response has no body")))
+                .flatMap(body -> {
+                    try {
+                        return Mono.just(totals(fhirContext.newJsonParser().parseResource(Bundle.class, body), queries.size()));
+                    } catch (DataStoreException e) {
+                        return Mono.error(e);
+                    }
+                })
+                .retryWhen(RETRY_SPEC)
+                .doOnError(e -> logger.error("DATASTORE_12 Error while executing count batch bundle: {}", e.getMessage()));
+    }
+
+    /**
+     * @param response   the batch-response bundle of a count batch bundle
+     * @param queryCount the number of counted queries
+     * @return the total of each entry, in entry order
+     * @throws DataStoreException          if the entry count differs from {@code queryCount} or an entry has failed
+     *                                     permanently or has no total
+     * @throws WebClientResponseException if an entry has failed with a {@linkplain RetryabilityUtil#shouldRetry
+     *                                     retryable} status, so that the bundle is retried like a failed request
+     */
+    private static List<Integer> totals(Bundle response, int queryCount) throws DataStoreException {
+        if (response.getEntry().size() != queryCount) {
+            throw new DataStoreException("Count batch bundle response has %d entries for %d queries"
+                    .formatted(response.getEntry().size(), queryCount));
+        }
+        var totals = new ArrayList<Integer>();
+        for (Bundle.BundleEntryComponent entry : response.getEntry()) {
+            retryableStatus(entry.getResponse().getStatus()).ifPresent(status -> {
+                throw WebClientResponseException.create(status, "Count batch bundle entry failed with status "
+                        + entry.getResponse().getStatus(), null, null, null);
+            });
+            if (!entry.getResponse().hasStatus() || !entry.getResponse().getStatus().startsWith("2") || !(entry.getResource() instanceof Bundle result)
+                    || !result.hasTotal()) {
+                throw new DataStoreException("Count batch bundle entry failed with status " + entry.getResponse().getStatus());
+            }
+            totals.add(result.getTotal());
+        }
+        return totals;
+    }
+
+    /**
+     * @param status the status of a batch-response entry, like {@code 503 Service Unavailable}, or {@code null}
+     * @return the status code, if it is one that {@link RetryabilityUtil#shouldRetry} retries
+     */
+    private static Optional<Integer> retryableStatus(String status) {
+        if (status == null) {
+            return Optional.empty();
+        }
+        try {
+            var statusCode = HttpStatusCode.valueOf(Integer.parseInt(status.split(" ", 2)[0]));
+            return RetryabilityUtil.shouldRetry(statusCode) ? Optional.of(statusCode.value()) : Optional.empty();
+        } catch (IllegalArgumentException e) {
+            // not a number (NumberFormatException) or not a 3-digit status code; fails as a permanent entry error
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * @return the CapabilityStatement of the FHIR server, or an error if the response has no body
+     */
+    public Mono<CapabilityStatement> capabilityStatement() {
+        return client.get()
+                .uri("/metadata")
+                .retrieve()
+                .bodyToMono(String.class)
+                .switchIfEmpty(Mono.error(() -> new DataStoreException("CapabilityStatement response has no body")))
+                .retryWhen(RETRY_SPEC)
+                .map(body -> fhirContext.newJsonParser().parseResource(CapabilityStatement.class, body));
+    }
 
     private List<Resource> extractResourcesFromBundle(Bundle bundle) {
         return bundle.getEntry().stream()

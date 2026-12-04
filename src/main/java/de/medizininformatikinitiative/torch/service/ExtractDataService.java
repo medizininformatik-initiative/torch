@@ -84,6 +84,7 @@ public class ExtractDataService {
     private final CompartmentManager compartmentManager;
     private final BatchProgressRegistry batchProgressRegistry;
     private final JobPersistenceService persistence;
+    private final Optional<InclusionConsentChecker> inclusionConsentChecker;
 
     public ExtractDataService(ResultFileManager resultFileManager,
                               ProcessedGroupFactory processedGroupFactory,
@@ -98,7 +99,8 @@ public class ExtractDataService {
                               TorchProperties torchProperties,
                               CompartmentManager compartmentManager,
                               BatchProgressRegistry batchProgressRegistry,
-                              JobPersistenceService persistence) {
+                              JobPersistenceService persistence,
+                              Optional<InclusionConsentChecker> inclusionConsentChecker) {
         this.resultFileManager = requireNonNull(resultFileManager);
         this.processedGroupFactory = requireNonNull(processedGroupFactory);
         this.directResourceLoader = requireNonNull(directResourceLoader);
@@ -113,6 +115,7 @@ public class ExtractDataService {
         this.compartmentManager = requireNonNull(compartmentManager);
         this.batchProgressRegistry = requireNonNull(batchProgressRegistry);
         this.persistence = requireNonNull(persistence);
+        this.inclusionConsentChecker = requireNonNull(inclusionConsentChecker);
     }
 
     private static void logMemory(UUID id) {
@@ -141,6 +144,10 @@ public class ExtractDataService {
      * <p>If {@code torch.disableConsentCalculation} is set, consent resolution is skipped entirely
      * and every patient in the batch is treated as fully consented.
      *
+     * <p>If {@code torch.inclusion-consent-check.enabled} is set and consent is resolved, patients whose inclusion
+     * criteria are only met by unconsented resources are removed before loading (see {@link InclusionConsentChecker}),
+     * using the job's inclusion criteria as translated at job creation.
+     *
      * @param selection identifies the job and batch to process
      * @return mono emitting the resulting {@link BatchResult}, or an error
      */
@@ -168,22 +175,55 @@ public class ExtractDataService {
         }
 
         return batchWithConsent
-                .flatMap(bwc -> processBatchAfterConsent(bwc, jobId, groupsToProcess, batchState))
-                .switchIfEmpty(writeConsentAudit(jobId.toString(), batch.batchId(), batch.diagnostics().consentAudit())
-                        .subscribeOn(Schedulers.boundedElastic())
-                        .then(Mono.fromSupplier(() ->
-                            new BatchResult(
-                                    jobId,
-                                    batch.batchId(),
-                                    batchState.skip(),
-                                    Optional.empty(),
-                                    Optional.of(batch.diagnostics()),
-                                    List.of(Issue.simple(
-                                            Severity.WARNING,
-                                            "Batch " + selection.batchState().batchId() + " skipped because of no consenting patients"
-                                    ))
-                            ))))
+                .flatMap(consentedBatch -> filterUnconsentedInclusions(selection.job(), batch, consentedBatch)
+                        .flatMap(includedBatch -> processBatchAfterConsent(includedBatch, jobId, groupsToProcess, batchState))
+                        .switchIfEmpty(skippedBatch(jobId, batch, batchState,
+                                "skipped because no patient has a consented resource for every inclusion criterion")))
+                .switchIfEmpty(skippedBatch(jobId, batch, batchState, "skipped because of no consenting patients"))
                 .doFinally(signal -> batchProgressRegistry.clear(batch.batchId()));
+    }
+
+    /**
+     * Removes the patients whose inclusion criteria are only met by unconsented resources, if the inclusion consent
+     * check is enabled, the CRTDL has consent codes and the client gave no patient ids, which bypass the cohort
+     * selection.
+     *
+     * @param batch          the batch as selected, for its id and diagnostics
+     * @param consentedBatch the batch with resolved consent windows
+     * @return the remaining batch, or empty if no patient remains
+     */
+    private Mono<PatientBatchWithConsent> filterUnconsentedInclusions(Job job, PatientBatch batch,
+                                                                      PatientBatchWithConsent consentedBatch) {
+        UUID jobId = job.id();
+        if (inclusionConsentChecker.isEmpty() || job.parameters().crtdl().consentCodes().isEmpty()
+                || !job.parameters().paramBatch().isEmpty()) {
+            return Mono.just(consentedBatch);
+        }
+        batchProgressRegistry.enter(batch.batchId(), PipelineStage.INCLUSION_CONSENT);
+        long start = System.nanoTime();
+        // measured on success, not on next, so that batches in which no patient remains are measured as well
+        return Mono.fromCallable(() -> persistence.inclusionQueries(jobId))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(orGroups -> inclusionConsentChecker.get().filter(orGroups, consentedBatch))
+                .doOnSuccess(remaining -> batch.diagnostics().batchDetails().nanosElapsed()
+                        .put(PipelineStage.INCLUSION_CONSENT, System.nanoTime() - start));
+    }
+
+    /**
+     * Writes the batch's consent audit and returns a skipped result with a warning.
+     *
+     * @param reason the end of the warning, after "Batch &lt;id&gt; "
+     */
+    private Mono<BatchResult> skippedBatch(UUID jobId, PatientBatch batch, BatchState batchState, String reason) {
+        return Mono.defer(() -> writeConsentAudit(jobId.toString(), batch.batchId(), batch.diagnostics().consentAudit())
+                .subscribeOn(Schedulers.boundedElastic())
+                .then(Mono.fromSupplier(() -> new BatchResult(
+                        jobId,
+                        batch.batchId(),
+                        batchState.skip(),
+                        Optional.empty(),
+                        Optional.of(batch.diagnostics()),
+                        List.of(Issue.simple(Severity.WARNING, "Batch " + batchState.batchId() + " " + reason))))));
     }
 
     private <T> Mono<T> executeAndMeasureAsync(PipelineStage stage, BatchDiagnostics diagnostics, Supplier<Mono<T>> f) {
