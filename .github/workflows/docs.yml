@@ -13,6 +13,7 @@ on:
       - main
   schedule:
     - cron: '0 1 * * *'
+  workflow_dispatch:
   merge_group:
 
 permissions: read-all
@@ -147,5 +148,37 @@ jobs:
           if [ -d "preview/pr-${{ github.event.number }}" ]; then
             git rm -rf "preview/pr-${{ github.event.number }}" || true
             git commit -m "Remove Preview for PR ${{ github.event.number }}"
+            git push
+          fi
+
+  # Catches previews whose cleanup on close did not run
+  cleanup-stale-preview-pages:
+    runs-on: ubuntu-26.04
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: docs-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: gh-pages
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          open_prs=$(gh pr list --state open --limit 1000 --json number --jq '.[].number')
+          for dir in preview/pr-*; do
+            [ -d "$dir" ] || continue
+            if ! grep -qx "${dir#preview/pr-}" <<< "$open_prs"; then
+              git rm -rq "$dir"
+            fi
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "Remove Previews of Closed PRs"
             git push
           fi
