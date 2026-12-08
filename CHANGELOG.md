@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [v1.2.0-alpha.1] - 2026-12-08
+
+### Added
+
+- Explore Flare-style inclusion criteria check for consent restriction in TORCH [#1343](https://github.com/medizininformatik-initiative/torch/pull/1343)
+
+### Changed
+
+- Update hapi to v7.0.8 [#1442](https://github.com/medizininformatik-initiative/torch/pull/1442)
+- Update hapi to v7.0.9 [#1453](https://github.com/medizininformatik-initiative/torch/pull/1453)
+- Mark Prerelease Tags As GitHub Prereleases [#1458](https://github.com/medizininformatik-initiative/torch/pull/1458)
+
+### Fixed
+
+- Offload Blocking Job Creation in Extract-Data Submission to boundedElastic [#1440](https://github.com/medizininformatik-initiative/torch/pull/1440)
+
 ## [v1.1.2] - 2026-11-26
 
 ### Security
