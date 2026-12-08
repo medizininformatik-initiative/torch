@@ -1,5 +1,10 @@
 [
   {
+    "version": "v1.2.0-alpha.1",
+    "path": "/torch/v1.2.0-alpha.1/",
+    "latest": false
+  },
+  {
     "version": "v1.1.2",
     "path": "/torch/v1.1.2/",
     "latest": true
