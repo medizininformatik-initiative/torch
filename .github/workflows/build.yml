@@ -723,3 +723,6 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         if: startsWith(github.ref, 'refs/tags/')
+        with:
+          # tags with a suffix like v1.2.0-alpha.1, v1.2.0-beta.1 or v1.2.0-rc.1 are prereleases
+          prerelease: ${{ contains(github.ref_name, '-') }}

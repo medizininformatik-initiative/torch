@@ -28,6 +28,8 @@ What the setting does, and when to change it. Link to the implementation page if
 
 * The `Since` version is the GitHub milestone of the issue without the leading `v`
   (`gh issue view <issue-number> --json milestone`). If the issue has no milestone, ask.
+* For an experimental feature, use `<Badge type="warning" text="Experimental"/>` instead. It is replaced by the
+  `Since` badge at the first stable release that contains the feature, not at a prerelease.
 * For a removed variable, keep the entry and add `<Badge type="danger" text="Removed"/>`.
 
 ## 3. New error code

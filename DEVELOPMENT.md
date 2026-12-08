@@ -5,10 +5,14 @@
 * create a release branch called `release/v<version>` like `release/v1.1.0`
 * rename every occurrence of the old version, say `1.0.0` or `1.1.0-SNAPSHOT` into the new version, say `1.1.0`
 * update the CHANGELOG based on the milestone
+* for a stable release, replace every `Experimental` badge in `docs/` with `Since <version>`; prereleases keep
+  them
 * create a commit with the title `Release v<version>`
 * create a PR from the release branch into the main branch
 * merge that PR (after proper review)
 * create and push a tag called `v<version>` like `v1.1.0` on the main branch at the merge commit
+  (a tag with a suffix like `v1.2.0-alpha.1`, `v1.2.0-beta.1` or `v1.2.0-rc.1` is published as a prerelease:
+  a GitHub prerelease, no `latest` or `<major>.<minor>` image tag, documentation not marked as latest)
 * change the version in the POM to the next SNAPSHOT version which usually increments the minor version, e.g. `1.2.0-SNAPSHOT`
 * create release notes on GitHub
 
