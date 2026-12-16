@@ -3,7 +3,6 @@ package de.medizininformatikinitiative.torch.util;
 import ca.uhn.fhir.context.FhirContext;
 import de.medizininformatikinitiative.torch.diagnostics.ConsentAudit;
 import de.medizininformatikinitiative.torch.jobhandling.DefaultFileIO;
-import de.medizininformatikinitiative.torch.model.extraction.ExtractionPatientBatch;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionResourceBundle;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Consent;
@@ -17,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -76,42 +76,34 @@ class ResultFileManagerTest {
     }
 
     @Test
-    void saveBatchToNDJSON_skipsWhenBatchEmpty() throws IOException {
+    void saveBatchToNDJSON_writesOneLinePerBundle() throws IOException {
         FhirContext ctx = FhirContext.forR4();
         ResultFileManager manager = new ResultFileManager(tempDir.toString(), ctx, new DefaultFileIO());
+        UUID batchId = UUID.randomUUID();
+        Files.createDirectories(tempDir.resolve("jobY"));
 
-        ExtractionPatientBatch batch = mock(ExtractionPatientBatch.class);
-        when(batch.isEmpty()).thenReturn(true);
+        manager.saveBatchToNDJSON("jobY", batchId, Stream.of(new ExtractionResourceBundle(), new ExtractionResourceBundle()));
 
-        manager.saveBatchToNDJSON("jobY", batch);
-
-        Path batchDir = tempDir.resolve("jobY");
-        assertThat(batchDir).doesNotExist();
-        verify(batch, never()).writeToFhirBundles(any(), any(), any());
+        assertThat(Files.readAllLines(tempDir.resolve("jobY").resolve(batchId + ".ndjson")))
+                .hasSize(2)
+                .allSatisfy(line -> assertThat(line).startsWith("{\"resourceType\":\"Bundle\""));
     }
 
     @Test
-    void saveBatchToNDJSON_writesFileWhenBatchNonEmpty() throws IOException {
+    void saveBatchToNDJSON_failingBundleStream_leavesNoFiles() throws IOException {
         FhirContext ctx = FhirContext.forR4();
         ResultFileManager manager = new ResultFileManager(tempDir.toString(), ctx, new DefaultFileIO());
+        Path jobDir = Files.createDirectories(tempDir.resolve("jobY"));
+        Stream<ExtractionResourceBundle> bundles = Stream.of(1, 2).map(patient -> {
+            if (patient == 2) {
+                throw new IllegalStateException("transformation failed");
+            }
+            return new ExtractionResourceBundle();
+        });
 
-        UUID batchId = UUID.randomUUID();
-        ExtractionPatientBatch batch = mock(ExtractionPatientBatch.class);
-        when(batch.isEmpty()).thenReturn(false);
-        when(batch.id()).thenReturn(batchId);
-
-        doAnswer(inv -> {
-            Writer out = inv.getArgument(1, Writer.class);
-            out.write("{\"resourceType\":\"Bundle\"}\n");
-            return null;
-        }).when(batch).writeToFhirBundles(eq(ctx), any(Writer.class), eq("jobY"));
-
-        Files.createDirectories(tempDir.resolve("jobY"));
-        manager.saveBatchToNDJSON("jobY", batch);
-
-        Path ndjson = tempDir.resolve("jobY").resolve(batchId + ".ndjson");
-        assertThat(ndjson).exists();
-        assertThat(Files.readAllLines(ndjson)).containsExactly("{\"resourceType\":\"Bundle\"}");
+        assertThatThrownBy(() -> manager.saveBatchToNDJSON("jobY", UUID.randomUUID(), bundles))
+                .hasMessage("transformation failed");
+        assertThat(jobDir).isEmptyDirectory();
     }
 
     @Test
@@ -195,11 +187,9 @@ class ResultFileManagerTest {
     void saveBatchToNDJSON_missingJobDirectory_failsWithoutRecreatingIt() {
         FhirContext ctx = FhirContext.forR4();
         ResultFileManager manager = new ResultFileManager(tempDir.toString(), ctx, new DefaultFileIO());
-        ExtractionPatientBatch batch = mock(ExtractionPatientBatch.class);
-        when(batch.isEmpty()).thenReturn(false);
-        when(batch.id()).thenReturn(UUID.randomUUID());
 
-        assertThatThrownBy(() -> manager.saveBatchToNDJSON("deletedJob", batch)).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> manager.saveBatchToNDJSON("deletedJob", UUID.randomUUID(), Stream.of(new ExtractionResourceBundle())))
+                .isInstanceOf(IOException.class);
         assertThat(tempDir.resolve("deletedJob")).doesNotExist();
     }
 
