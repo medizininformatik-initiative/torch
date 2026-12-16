@@ -30,6 +30,20 @@
         "eclipse-temurin"
       ],
       "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?_(?<revision>\\d+)-(?<compatibility>.+)$"
+    },
+    {
+      "description": "VitePress 1.x does not support Vite 8 (Rolldown); remove once a stable VitePress does",
+      "matchPackageNames": [
+        "vite"
+      ],
+      "allowedVersions": "<8"
+    },
+    {
+      "description": "vitepress-plugin-mermaid 2.x requires mermaid 10 or 11; remove once it supports mermaid 12",
+      "matchPackageNames": [
+        "mermaid"
+      ],
+      "allowedVersions": "<12"
     }
   ],
   "prConcurrentLimit": 3
