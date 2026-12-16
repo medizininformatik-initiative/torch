@@ -5,7 +5,6 @@ import ca.uhn.fhir.context.FhirContext;
 import de.medizininformatikinitiative.torch.diagnostics.ConsentAudit;
 import de.medizininformatikinitiative.torch.diagnostics.ConsentAuditEntry;
 import de.medizininformatikinitiative.torch.jobhandling.FileIo;
-import de.medizininformatikinitiative.torch.model.extraction.ExtractionPatientBatch;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionResourceBundle;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Resource;
@@ -17,10 +16,12 @@ import java.io.IOException;
 import java.io.Writer;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static java.util.Objects.requireNonNull;
 
@@ -80,32 +81,49 @@ public class ResultFileManager {
     /**
      * Writes a patient batch result to an NDJSON file.
      * <p>
-     * Each line contains a serialized FHIR bundle for a single patient.
-     * Empty batches are ignored.
+     * Each line contains a serialized FHIR bundle for a single patient. The bundles are pulled from the stream
+     * one at a time, each only after the previous one was written, so a lazy stream never has to hold the whole
+     * batch. The file becomes visible only once all bundles were written. If pulling or writing a bundle fails,
+     * nothing is left behind.
      *
-     * @param jobId the job id.
-     * @param batch the patient batch to persist.
+     * @param jobId   the job id.
+     * @param batchId the batch id.
+     * @param bundles the transformed bundles, one per patient.
      * @throws IOException if the file cannot be written, including when the job directory no longer exists.
      */
-    public void saveBatchToNDJSON(String jobId, ExtractionPatientBatch batch) throws IOException {
+    public void saveBatchToNDJSON(String jobId, UUID batchId, Stream<ExtractionResourceBundle> bundles) throws IOException {
         requireNonNull(jobId);
-        requireNonNull(batch);
-
-        if (batch.isEmpty()) {
-            logger.trace("Attempted to save empty batch for job {}", jobId);
-            return;
-        }
+        requireNonNull(batchId);
+        requireNonNull(bundles);
 
         Path resultDir = getJobDirectory(jobId);
 
-        Path target = resultDir.resolve(batch.id() + NDJSON);
-        Path tmp = resultDir.resolve(batch.id() + "-" + NDJSON + ".tmp");
-        logger.debug("Writing batch {} for job {} to {}", batch.id(), jobId, target);
+        Path target = resultDir.resolve(batchId + NDJSON);
+        Path tmp = resultDir.resolve(batchId + "-" + NDJSON + ".tmp");
+        logger.debug("Writing batch {} for job {} to {}", batchId, jobId, target);
 
-        try (BufferedWriter out = fileIo.newBufferedWriter(tmp)) {
-            batch.writeToFhirBundles(fhirContext, out, jobId);
+        try {
+            try (BufferedWriter out = fileIo.newBufferedWriter(tmp)) {
+                Iterator<ExtractionResourceBundle> iterator = bundles.iterator();
+                while (iterator.hasNext()) {
+                    iterator.next().writeToFhirBundle(fhirContext, out, jobId);
+                }
+            }
+            fileIo.atomicMove(tmp, target);
+        } finally {
+            deleteTmpFile(tmp);
         }
-        fileIo.atomicMove(tmp, target);
+    }
+
+    /**
+     * Deletes a temporary file that was not moved to its target. Does not throw, to keep the original failure.
+     */
+    private void deleteTmpFile(Path tmp) {
+        try {
+            fileIo.deleteIfExists(tmp);
+        } catch (IOException e) {
+            logger.warn("Could not delete temporary file {}: {}", tmp, e.getMessage());
+        }
     }
 
     /**

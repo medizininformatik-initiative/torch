@@ -44,5 +44,7 @@ public interface FileIo {
 
     void deleteDir(Path path) throws IOException;
 
+    void deleteIfExists(Path path) throws IOException;
+
     File createTempFile(File originalFile) throws IOException;
 }

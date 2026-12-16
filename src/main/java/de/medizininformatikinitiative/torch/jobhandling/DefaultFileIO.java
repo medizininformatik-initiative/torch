@@ -92,6 +92,11 @@ public class DefaultFileIO implements FileIo {
     }
 
     @Override
+    public void deleteIfExists(Path path) throws IOException {
+        Files.deleteIfExists(path);
+    }
+
+    @Override
     public File createTempFile(File originalFile) {
         return new File(originalFile.getAbsolutePath() + ".tmp");
     }
