@@ -24,10 +24,10 @@ import de.medizininformatikinitiative.torch.management.ProcessedGroupFactory;
 import de.medizininformatikinitiative.torch.model.consent.PatientBatchWithConsent;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttributeGroup;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedCrtdl;
-import de.medizininformatikinitiative.torch.model.extraction.ExtractionPatientBatch;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.GroupsToProcess;
 import de.medizininformatikinitiative.torch.model.management.PatientBatch;
+import de.medizininformatikinitiative.torch.model.management.PatientResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ResourceGroup;
 import de.medizininformatikinitiative.torch.util.ResultFileManager;
@@ -39,13 +39,16 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static java.util.Objects.requireNonNull;
 
@@ -299,36 +302,86 @@ public class ExtractDataService {
                         filterPostCascadeMustHaveViolations(patientBatch, groupsToProcess.directPatientCompartmentGroups()))
                 .doOnNext(loadedBatch ->
                         logger.debug("Batch {} completed must-have filtering ({} patients)", batchId, loadedBatch.patientIds().size()))
-                .map(patientBatch -> {
+                .flatMap(patientBatch -> {
                     batchProgressRegistry.enter(batchId, PipelineStage.COPY_REDACT);
-                    ExtractionPatientBatch transformed = executeAndMeasure(PipelineStage.COPY_REDACT, patientBatch.diagnostics(), () ->
-                            batchCopierRedacter.transformBatch(ExtractionPatientBatch.of(patientBatch), groupsToProcess.allGroups(),
-                                    patientBatch.diagnostics().batchExclusions(), redactionIssues));
-                    // Non-compartment resources are handed off to processCore() via toCoreBundle() and counted there instead,
-                    // to avoid counting them twice.
-                    recordResourceInclusions(patientBatch.diagnostics(),
-                            transformed.resourceInclusionCounts(compartmentManager::isInCompartment));
-                    return transformed;
-                })
-                .doOnNext(__ -> logger.debug("Batch finished extraction {}", batchId))
-                .flatMap(extractedBatch ->
-                        writeBatch(jobId.toString(), extractedBatch)
-                                .then(writeConsentAudit(jobId.toString(), batchId, batch.diagnostics().consentAudit()))
-                                .subscribeOn(Schedulers.boundedElastic())
-                                .thenReturn(extractedBatch)
-                )
-                .map(extractedBatch -> {
-                    WorkUnitStatus status = extractedBatch.isEmpty() ? WorkUnitStatus.SKIPPED : WorkUnitStatus.FINISHED;
+                    ExtractionResourceBundle coreBundle = new ExtractionResourceBundle();
+                    boolean isEmpty = patientBatch.bundles().values().stream()
+                            .map(ExtractionResourceBundle::of)
+                            .allMatch(ExtractionResourceBundle::isEmpty);
 
-                    return new BatchResult(
-                            jobId,
-                            batchId,
-                            batchState.finishNow(status),
-                            Optional.of(batchToCoreWriter.toCoreBundle(extractedBatch)),
-                            Optional.of(batch.diagnostics().setFinalPatientCount(extractedBatch.getNumPatients())),
-                            redactionIssues.toIssues()
-                    );
+                    return transformAndWriteBatch(jobId.toString(), patientBatch, isEmpty, groupsToProcess.allGroups(),
+                            coreBundle, redactionIssues)
+                            .doOnSuccess(__ -> logger.debug("Batch finished extraction {}", batchId))
+                            .then(writeConsentAudit(jobId.toString(), batchId, batch.diagnostics().consentAudit()))
+                            .subscribeOn(Schedulers.boundedElastic())
+                            .then(Mono.fromSupplier(() -> new BatchResult(
+                                    jobId,
+                                    batchId,
+                                    batchState.finishNow(isEmpty ? WorkUnitStatus.SKIPPED : WorkUnitStatus.FINISHED),
+                                    Optional.of(coreBundle),
+                                    Optional.of(batch.diagnostics().setFinalPatientCount(patientBatch.bundles().size())),
+                                    redactionIssues.toIssues()
+                            )));
                 });
+    }
+
+    /**
+     * Copies, redacts and writes the patients of a batch one after the other, so that only one patient's transformed
+     * resources are held at a time. The loaded resources of a patient are released as soon as they are transformed.
+     *
+     * <p>Blocks while subscribed, so it has to be subscribed on a scheduler that allows blocking.
+     *
+     * @param jobID           owning job id (directory key)
+     * @param batch           batch whose loaded resources are consumed
+     * @param isEmpty         whether no patient has resources to extract, in which case no file is written
+     * @param groupMap        attribute groups by id
+     * @param coreBundle      collects the non-compartment resources of all patients and the batch's core bundle
+     * @param redactionIssues collects required elements that redaction left absent or invalid
+     * @return completion signal; emits error if writing fails, unless the job was deleted meanwhile
+     */
+    private Mono<Void> transformAndWriteBatch(String jobID, PatientBatchWithConsent batch, boolean isEmpty,
+                                              Map<String, AnnotatedAttributeGroup> groupMap,
+                                              ExtractionResourceBundle coreBundle, RedactionIssues redactionIssues) {
+        return Mono.<Void>defer(() -> {
+            AtomicLong transformNanos = new AtomicLong();
+            // sorted in a separate stream, because a sorted stream transforms all patients on the first pull
+            List<PatientResourceBundle> patients = batch.bundles().values().stream()
+                    .sorted(Comparator.comparing(PatientResourceBundle::patientId))
+                    .toList();
+            Stream<ExtractionResourceBundle> transformed = patients.stream()
+                    .map(patient -> {
+                        long start = System.nanoTime();
+                        ExtractionResourceBundle bundle = transformPatient(patient, batch.diagnostics(), groupMap, redactionIssues);
+                        transformNanos.addAndGet(System.nanoTime() - start);
+                        batchToCoreWriter.mergePatientBundle(coreBundle, bundle);
+                        return bundle;
+                    });
+            try {
+                if (isEmpty) {
+                    transformed.forEach(__ -> logger.trace("Nothing to write for empty batch {}", batch.id()));
+                } else {
+                    resultFileManager.saveBatchToNDJSON(jobID, batch.id(), transformed);
+                }
+            } catch (IOException e) {
+                return Mono.error(e);
+            }
+            batchToCoreWriter.mergeSourceCoreBundle(coreBundle, ExtractionResourceBundle.of(batch.coreBundle()));
+            batch.diagnostics().batchDetails().nanosElapsed().put(PipelineStage.COPY_REDACT, transformNanos.get());
+            return Mono.empty();
+        }).onErrorResume(IOException.class, e -> dropIfJobDeleted(jobID, e, "result of batch " + batch.id()));
+    }
+
+    private ExtractionResourceBundle transformPatient(PatientResourceBundle patient, BatchDiagnostics diagnostics,
+                                                      Map<String, AnnotatedAttributeGroup> groupMap,
+                                                      RedactionIssues redactionIssues) {
+        ExtractionResourceBundle transformed = batchCopierRedacter.transformBundle(ExtractionResourceBundle.of(patient),
+                groupMap, diagnostics.batchExclusions(), patient.patientId(), redactionIssues);
+        // the batch stays referenced until the pipeline completes, so dropping the patient would not free its resources
+        patient.bundle().cache().clear();
+        // Non-compartment resources are handed off to processCore() via the core bundle and counted there instead,
+        // to avoid counting them twice.
+        recordResourceInclusions(diagnostics, transformed.resourceInclusionCounts(compartmentManager::isInCompartment));
+        return transformed;
     }
 
     /**
@@ -396,24 +449,6 @@ public class ExtractDataService {
                                     Optional.of(diagnostics)));
                 })
                 .subscribeOn(Schedulers.boundedElastic());
-    }
-
-    /**
-     * Persists a single batch as NDJSON.
-     *
-     * @param jobID owning job id (directory key)
-     * @param batch extracted batch content
-     * @return completion signal; emits error if writing fails, unless the job was deleted meanwhile
-     */
-    Mono<Void> writeBatch(String jobID, ExtractionPatientBatch batch) {
-        return Mono.<Void>defer(() -> {
-            try {
-                resultFileManager.saveBatchToNDJSON(jobID, batch);
-                return Mono.empty();
-            } catch (IOException e) {
-                return Mono.error(e);
-            }
-        }).onErrorResume(IOException.class, e -> dropIfJobDeleted(jobID, e, "result of batch " + batch.id()));
     }
 
     /**

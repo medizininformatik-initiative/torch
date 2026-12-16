@@ -29,36 +29,36 @@ import de.medizininformatikinitiative.torch.management.ProcessedGroupFactory;
 import de.medizininformatikinitiative.torch.model.consent.PatientBatchWithConsent;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedCrtdl;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
-import de.medizininformatikinitiative.torch.model.extraction.ExtractionPatientBatch;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionResourceBundle;
 import de.medizininformatikinitiative.torch.model.fhir.Query;
 import de.medizininformatikinitiative.torch.model.fhir.QueryParams;
 import de.medizininformatikinitiative.torch.model.management.GroupsToProcess;
 import de.medizininformatikinitiative.torch.model.management.PatientBatch;
+import de.medizininformatikinitiative.torch.model.management.PatientResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ResourceGroup;
 import de.medizininformatikinitiative.torch.model.management.TermCode;
 import de.medizininformatikinitiative.torch.util.ResultFileManager;
 import org.hl7.fhir.r4.model.Observation;
+import org.hl7.fhir.r4.model.Patient;
+import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
-import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.io.IOException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static de.medizininformatikinitiative.torch.jobhandling.JobTest.job;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -68,11 +68,11 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -147,6 +147,25 @@ class ExtractDataServiceTest {
         assertThat(issue.diagnostics()).isEqualTo("count=1; reason=UNMASKABLE_REQUIRED_CHILD; examples=Observation/o1");
     }
 
+    private static PatientBatchWithConsent onePatientBatch(UUID batchId) {
+        PatientResourceBundle patient = new PatientResourceBundle("p1");
+        patient.put((Resource) new Patient().setId("p1"), "G1", true);
+        return new PatientBatchWithConsent(Map.of("p1", patient), batchId, BatchDiagnostics.empty());
+    }
+
+    private void resultFileManagerConsumesBundles() throws IOException {
+        doAnswer(invocation -> {
+            invocation.<Stream<ExtractionResourceBundle>>getArgument(2).forEach(bundle -> { });
+            return null;
+        }).when(resultFileManager).saveBatchToNDJSON(any(), any(), any());
+    }
+
+    private void transformReturnsBundleUnchanged() throws IOException {
+        resultFileManagerConsumesBundles();
+        when(batchCopierRedacter.transformBundle(any(), anyMap(), any(BatchExclusions.class), eq("p1"), any(RedactionIssues.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
     @BeforeEach
     void setUp() {
         service = new ExtractDataService(
@@ -177,7 +196,7 @@ class ExtractDataServiceTest {
     class ProcessBatchTests {
 
         @Test
-        void processBatch_whenNoConsentCodes_happyPath_finishesAndEmitsCoreBundle() {
+        void processBatch_whenNoConsentCodes_happyPath_finishesAndEmitsCoreBundle() throws IOException {
             UUID jobId = UUID.randomUUID();
             UUID batchId = UUID.randomUUID();
 
@@ -201,9 +220,7 @@ class ExtractDataServiceTest {
             when(selection.job()).thenReturn(job);
             when(selection.batchState()).thenReturn(batchState);
             when(selection.batch()).thenReturn(rawBatch);
-            PatientBatchWithConsent bwc = mock(PatientBatchWithConsent.class);
-            when(bwc.keep(any())).thenReturn(bwc);
-            when(bwc.diagnostics()).thenReturn(BatchDiagnostics.empty());
+            PatientBatchWithConsent bwc = onePatientBatch(batchId);
 
             when(directResourceLoader.directLoadPatientCompartment(anyList(), any()))
                     .thenReturn(Mono.just(bwc));
@@ -212,48 +229,31 @@ class ExtractDataServiceTest {
             when(cascadingDelete.handlePatientBatch(eq(bwc), anyMap()))
                     .thenReturn(bwc);
 
-            ExtractionPatientBatch ofResult = mock(ExtractionPatientBatch.class);
-            try (MockedStatic<ExtractionPatientBatch> mocked = mockStatic(ExtractionPatientBatch.class)) {
-                mocked.when(() -> ExtractionPatientBatch.of(any()))
-                        .thenReturn(ofResult);
+            transformReturnsBundleUnchanged();
 
-                ExtractionPatientBatch extracted = mock(ExtractionPatientBatch.class);
-                when(extracted.resourceInclusionCounts(any())).thenReturn(Map.of());
-                when(batchCopierRedacter.transformBatch(eq(ofResult), anyMap(), any(BatchExclusions.class), any(RedactionIssues.class)))
-                        .thenReturn(extracted);
+            StepVerifier.create(spyService.processBatch(selection))
+                    .assertNext(res -> {
+                        assertThat(res.jobId()).isEqualTo(jobId);
+                        assertThat(res.batchId()).isEqualTo(batchId);
+                        assertThat(res.batchState()).isSameAs(finishedState);
+                        assertThat(res.resultCoreBundle()).isPresent();
+                        assertThat(res.issues()).isEmpty();
+                    })
+                    .verifyComplete();
 
-                ExtractionResourceBundle coreBundle = mock(ExtractionResourceBundle.class);
-                when(batchToCoreWriter.toCoreBundle(extracted)).thenReturn(coreBundle);
+            verifyNoInteractions(consentHandler); // consentCodes empty branch
+            verify(resultFileManager).saveBatchToNDJSON(eq(jobId.toString()), eq(batchId), any());
 
-                doReturn(Mono.empty()).when(spyService).writeBatch(eq(jobId.toString()), eq(extracted));
-
-                StepVerifier.create(spyService.processBatch(selection))
-                        .assertNext(res -> {
-                            assertThat(res.jobId()).isEqualTo(jobId);
-                            assertThat(res.batchId()).isEqualTo(batchId);
-                            assertThat(res.batchState()).isSameAs(finishedState);
-                            assertThat(res.resultCoreBundle()).containsSame(coreBundle);
-                            assertThat(res.issues()).isEmpty();
-                        })
-                        .verifyComplete();
-
-                // optional but nice: prove the static conversion was invoked
-                mocked.verify(() -> ExtractionPatientBatch.of(any()));
-
-                verifyNoInteractions(consentHandler); // consentCodes empty branch
-                verify(spyService).writeBatch(jobId.toString(), extracted);
-
-                verify(batchProgressRegistry).enter(batchId, PipelineStage.CONSENT_FETCH);
-                verify(batchProgressRegistry).enter(batchId, PipelineStage.DIRECT_LOAD);
-                verify(batchProgressRegistry).enter(batchId, PipelineStage.REFERENCE_RESOLVE);
-                verify(batchProgressRegistry).enter(batchId, PipelineStage.CASCADING_DELETE);
-                verify(batchProgressRegistry).enter(batchId, PipelineStage.COPY_REDACT);
-                verify(batchProgressRegistry, timeout(1000)).clear(batchId);
-            }
+            verify(batchProgressRegistry).enter(batchId, PipelineStage.CONSENT_FETCH);
+            verify(batchProgressRegistry).enter(batchId, PipelineStage.DIRECT_LOAD);
+            verify(batchProgressRegistry).enter(batchId, PipelineStage.REFERENCE_RESOLVE);
+            verify(batchProgressRegistry).enter(batchId, PipelineStage.CASCADING_DELETE);
+            verify(batchProgressRegistry).enter(batchId, PipelineStage.COPY_REDACT);
+            verify(batchProgressRegistry, timeout(1000)).clear(batchId);
         }
 
         @Test
-        void processBatch_reportsRedactionIssuesInBatchResult() {
+        void processBatch_reportsRedactionIssuesInBatchResult() throws IOException {
             UUID jobId = UUID.randomUUID();
             UUID batchId = UUID.randomUUID();
 
@@ -276,99 +276,27 @@ class ExtractDataServiceTest {
             when(selection.job()).thenReturn(job);
             when(selection.batchState()).thenReturn(batchState);
             when(selection.batch()).thenReturn(rawBatch);
-            PatientBatchWithConsent bwc = mock(PatientBatchWithConsent.class);
-            when(bwc.keep(any())).thenReturn(bwc);
-            when(bwc.diagnostics()).thenReturn(BatchDiagnostics.empty());
+            PatientBatchWithConsent bwc = onePatientBatch(batchId);
 
             when(directResourceLoader.directLoadPatientCompartment(anyList(), any())).thenReturn(Mono.just(bwc));
             when(referenceResolver.resolvePatientBatch(eq(bwc), anyMap())).thenReturn(Mono.just(bwc));
             when(cascadingDelete.handlePatientBatch(eq(bwc), anyMap())).thenReturn(bwc);
 
-            ExtractionPatientBatch ofResult = mock(ExtractionPatientBatch.class);
-            try (MockedStatic<ExtractionPatientBatch> mocked = mockStatic(ExtractionPatientBatch.class)) {
-                mocked.when(() -> ExtractionPatientBatch.of(any())).thenReturn(ofResult);
+            when(batchCopierRedacter.transformBundle(any(), anyMap(), any(BatchExclusions.class), eq("p1"), any(RedactionIssues.class)))
+                    .thenAnswer(invocation -> {
+                        recordUnmaskableComponent(invocation.getArgument(4));
+                        return invocation.getArgument(0);
+                    });
+            resultFileManagerConsumesBundles();
 
-                ExtractionPatientBatch extracted = mock(ExtractionPatientBatch.class);
-                when(extracted.resourceInclusionCounts(any())).thenReturn(Map.of());
-                when(batchCopierRedacter.transformBatch(eq(ofResult), anyMap(), any(BatchExclusions.class), any(RedactionIssues.class)))
-                        .thenAnswer(invocation -> {
-                            recordUnmaskableComponent(invocation.getArgument(3));
-                            return extracted;
-                        });
-                when(batchToCoreWriter.toCoreBundle(extracted)).thenReturn(mock(ExtractionResourceBundle.class));
-                doReturn(Mono.empty()).when(spyService).writeBatch(eq(jobId.toString()), eq(extracted));
-
-                StepVerifier.create(spyService.processBatch(selection))
-                        .assertNext(res -> assertThat(res.issues()).singleElement()
-                                .satisfies(ExtractDataServiceTest::isUnmaskableComponentIssue))
-                        .verifyComplete();
-            }
+            StepVerifier.create(spyService.processBatch(selection))
+                    .assertNext(res -> assertThat(res.issues()).singleElement()
+                            .satisfies(ExtractDataServiceTest::isUnmaskableComponentIssue))
+                    .verifyComplete();
         }
 
         @Test
-        void processBatch_recordsResourceInclusionCounts() {
-            UUID jobId = UUID.randomUUID();
-            UUID batchId = UUID.randomUUID();
-
-            Job job = job(jobId, JobStatus.PENDING, WorkUnitState.initNow(), Map.of(), WorkUnitState.initNow());
-
-            GroupsToProcess groups = mock(GroupsToProcess.class);
-            when(processedGroupFactory.create(any())).thenReturn(groups);
-            when(groups.directPatientCompartmentGroups()).thenReturn(List.of());
-            when(groups.allGroups()).thenReturn(Map.of());
-
-            PatientBatch rawBatch = mock(PatientBatch.class);
-            when(rawBatch.batchId()).thenReturn(batchId);
-            when(rawBatch.ids()).thenReturn(List.of());
-            when(rawBatch.diagnostics()).thenReturn(BatchDiagnostics.empty());
-
-            BatchState batchState = mock(BatchState.class);
-            BatchState finishedState = mock(BatchState.class);
-            when(batchState.finishNow(WorkUnitStatus.FINISHED)).thenReturn(finishedState);
-
-            BatchSelection selection = mock(BatchSelection.class);
-            when(selection.job()).thenReturn(job);
-            when(selection.batchState()).thenReturn(batchState);
-            when(selection.batch()).thenReturn(rawBatch);
-
-            BatchDiagnostics diagnostics = BatchDiagnostics.empty();
-            PatientBatchWithConsent bwc = mock(PatientBatchWithConsent.class);
-            when(bwc.keep(any())).thenReturn(bwc);
-            when(bwc.diagnostics()).thenReturn(diagnostics);
-
-            when(directResourceLoader.directLoadPatientCompartment(anyList(), any()))
-                    .thenReturn(Mono.just(bwc));
-            when(referenceResolver.resolvePatientBatch(eq(bwc), anyMap()))
-                    .thenReturn(Mono.just(bwc));
-            when(cascadingDelete.handlePatientBatch(eq(bwc), anyMap()))
-                    .thenReturn(bwc);
-
-            ExtractionPatientBatch ofResult = mock(ExtractionPatientBatch.class);
-            try (MockedStatic<ExtractionPatientBatch> mocked = mockStatic(ExtractionPatientBatch.class)) {
-                mocked.when(() -> ExtractionPatientBatch.of(any()))
-                        .thenReturn(ofResult);
-
-                ExtractionPatientBatch extracted = mock(ExtractionPatientBatch.class);
-                when(extracted.resourceInclusionCounts(any())).thenReturn(Map.of("G1", 3, "G2", 1));
-                when(batchCopierRedacter.transformBatch(eq(ofResult), anyMap(), any(BatchExclusions.class), any(RedactionIssues.class)))
-                        .thenReturn(extracted);
-
-                ExtractionResourceBundle coreBundle = mock(ExtractionResourceBundle.class);
-                when(batchToCoreWriter.toCoreBundle(extracted)).thenReturn(coreBundle);
-
-                doReturn(Mono.empty()).when(spyService).writeBatch(eq(jobId.toString()), eq(extracted));
-
-                StepVerifier.create(spyService.processBatch(selection))
-                        .assertNext(res -> assertThat(res.batchState()).isSameAs(finishedState))
-                        .verifyComplete();
-
-                assertThat(diagnostics.batchDetails().resourceInclusions())
-                        .containsExactlyInAnyOrderEntriesOf(Map.of("G1", 3, "G2", 1));
-            }
-        }
-
-        @Test
-        void processBatch_whenConsentCodesPresent_callsConsentHandler() {
+        void processBatch_whenConsentCodesPresent_callsConsentHandler() throws IOException {
             UUID jobId = UUID.randomUUID();
             UUID batchId = UUID.randomUUID();
 
@@ -401,11 +329,7 @@ class ExtractDataServiceTest {
             when(selection.batchState()).thenReturn(batchState);
             when(selection.batch()).thenReturn(rawBatch);
 
-            PatientBatchWithConsent bwc = mock(PatientBatchWithConsent.class);
-            when(bwc.id()).thenReturn(batchId);
-            when(bwc.diagnostics()).thenReturn(BatchDiagnostics.empty());
-            when(bwc.patientIds()).thenReturn(List.of("p1"));
-            when(bwc.keep(any())).thenReturn(bwc);
+            PatientBatchWithConsent bwc = onePatientBatch(batchId);
 
             when(consentHandler.fetchAndBuildConsentInfo(Set.of(termcode), rawBatch))
                     .thenReturn(Mono.just(bwc));
@@ -417,34 +341,17 @@ class ExtractDataServiceTest {
             when(cascadingDelete.handlePatientBatch(eq(bwc), anyMap()))
                     .thenReturn(bwc);
 
-            ExtractionPatientBatch ofResult = mock(ExtractionPatientBatch.class);
-            try (MockedStatic<ExtractionPatientBatch> mocked = mockStatic(ExtractionPatientBatch.class)) {
-                mocked.when(() -> ExtractionPatientBatch.of(any()))
-                        .thenReturn(ofResult);
+            transformReturnsBundleUnchanged();
 
-                ExtractionPatientBatch extracted = mock(ExtractionPatientBatch.class);
-                when(extracted.resourceInclusionCounts(any())).thenReturn(Map.of());
-                when(batchCopierRedacter.transformBatch(eq(ofResult), anyMap(), any(BatchExclusions.class), any(RedactionIssues.class)))
-                        .thenReturn(extracted);
+            StepVerifier.create(spyService.processBatch(selection))
+                    .assertNext(res -> assertThat(res.batchState()).isSameAs(finishedState))
+                    .verifyComplete();
 
-                ExtractionResourceBundle coreBundle = mock(ExtractionResourceBundle.class);
-                when(batchToCoreWriter.toCoreBundle(extracted)).thenReturn(coreBundle);
-
-                doReturn(Mono.empty()).when(spyService).writeBatch(eq(jobId.toString()), eq(extracted));
-
-                StepVerifier.create(spyService.processBatch(selection))
-                        .assertNext(res -> assertThat(res.batchState()).isSameAs(finishedState))
-                        .verifyComplete();
-
-                // Assert we actually hit the static conversion
-                mocked.verify(() -> ExtractionPatientBatch.of(any()));
-
-                verify(consentHandler).fetchAndBuildConsentInfo(Set.of(termcode), rawBatch);
-            }
+            verify(consentHandler).fetchAndBuildConsentInfo(Set.of(termcode), rawBatch);
         }
 
         @Test
-        void processBatch_whenDisableConsentCalculationTrue_skipsConsentHandlerEvenWithConsentCodes() {
+        void processBatch_whenDisableConsentCalculationTrue_skipsConsentHandlerEvenWithConsentCodes() throws IOException {
             UUID jobId = UUID.randomUUID();
             UUID batchId = UUID.randomUUID();
 
@@ -480,9 +387,7 @@ class ExtractDataServiceTest {
 
             when(torchProperties.disableConsentCalculation()).thenReturn(true);
 
-            PatientBatchWithConsent bwc = mock(PatientBatchWithConsent.class);
-            when(bwc.keep(any())).thenReturn(bwc);
-            when(bwc.diagnostics()).thenReturn(BatchDiagnostics.empty());
+            PatientBatchWithConsent bwc = onePatientBatch(batchId);
 
             when(directResourceLoader.directLoadPatientCompartment(anyList(), any()))
                     .thenReturn(Mono.just(bwc));
@@ -491,30 +396,16 @@ class ExtractDataServiceTest {
             when(cascadingDelete.handlePatientBatch(eq(bwc), anyMap()))
                     .thenReturn(bwc);
 
-            ExtractionPatientBatch ofResult = mock(ExtractionPatientBatch.class);
-            try (MockedStatic<ExtractionPatientBatch> mocked = mockStatic(ExtractionPatientBatch.class)) {
-                mocked.when(() -> ExtractionPatientBatch.of(any()))
-                        .thenReturn(ofResult);
+            transformReturnsBundleUnchanged();
 
-                ExtractionPatientBatch extracted = mock(ExtractionPatientBatch.class);
-                when(extracted.resourceInclusionCounts(any())).thenReturn(Map.of());
-                when(batchCopierRedacter.transformBatch(eq(ofResult), anyMap(), any(BatchExclusions.class), any(RedactionIssues.class)))
-                        .thenReturn(extracted);
+            StepVerifier.create(spyService.processBatch(selection))
+                    .assertNext(res -> assertThat(res.batchState()).isSameAs(finishedState))
+                    .verifyComplete();
 
-                ExtractionResourceBundle coreBundle = mock(ExtractionResourceBundle.class);
-                when(batchToCoreWriter.toCoreBundle(extracted)).thenReturn(coreBundle);
-
-                doReturn(Mono.empty()).when(spyService).writeBatch(eq(jobId.toString()), eq(extracted));
-
-                StepVerifier.create(spyService.processBatch(selection))
-                        .assertNext(res -> assertThat(res.batchState()).isSameAs(finishedState))
-                        .verifyComplete();
-
-                verifyNoInteractions(consentHandler);
-                verify(batchProgressRegistry, never()).enter(eq(batchId), eq(PipelineStage.CONSENT_FETCH));
-                verify(batchProgressRegistry).enter(batchId, PipelineStage.DIRECT_LOAD);
-                verify(batchProgressRegistry, timeout(1000)).clear(batchId);
-            }
+            verifyNoInteractions(consentHandler);
+            verify(batchProgressRegistry, never()).enter(eq(batchId), eq(PipelineStage.CONSENT_FETCH));
+            verify(batchProgressRegistry).enter(batchId, PipelineStage.DIRECT_LOAD);
+            verify(batchProgressRegistry, timeout(1000)).clear(batchId);
         }
 
         @Test
@@ -662,66 +553,6 @@ class ExtractDataServiceTest {
             verifyNoInteractions(inclusionConsentChecker);
             verify(persistence, never()).inclusionQueries(any());
         }
-
-        @Test
-        void processBatch_whenExtractedBatchEmpty_returnsSkipped() {
-            UUID jobId = UUID.randomUUID();
-            UUID batchId = UUID.randomUUID();
-
-            Job job = job(jobId, JobStatus.PENDING, WorkUnitState.initNow(), Map.of(), WorkUnitState.initNow());
-
-            GroupsToProcess groups = mock(GroupsToProcess.class);
-            when(processedGroupFactory.create(any())).thenReturn(groups);
-            when(groups.directPatientCompartmentGroups()).thenReturn(List.of());
-            when(groups.allGroups()).thenReturn(Map.of());
-
-            PatientBatch rawBatch = mock(PatientBatch.class);
-            when(rawBatch.batchId()).thenReturn(batchId);
-            when(rawBatch.ids()).thenReturn(List.of());
-            when(rawBatch.diagnostics()).thenReturn(BatchDiagnostics.empty());
-
-            BatchState batchState = mock(BatchState.class);
-            BatchState skippedState = mock(BatchState.class);
-            when(batchState.finishNow(WorkUnitStatus.SKIPPED)).thenReturn(skippedState);
-
-            BatchSelection selection = mock(BatchSelection.class);
-            when(selection.job()).thenReturn(job);
-            when(selection.batchState()).thenReturn(batchState);
-            when(selection.batch()).thenReturn(rawBatch);
-
-            PatientBatchWithConsent bwc = mock(PatientBatchWithConsent.class);
-            when(bwc.keep(any())).thenReturn(bwc);
-            when(bwc.diagnostics()).thenReturn(BatchDiagnostics.empty());
-
-            when(directResourceLoader.directLoadPatientCompartment(anyList(), any()))
-                    .thenReturn(Mono.just(bwc));
-            when(referenceResolver.resolvePatientBatch(eq(bwc), anyMap()))
-                    .thenReturn(Mono.just(bwc));
-            when(cascadingDelete.handlePatientBatch(eq(bwc), anyMap()))
-                    .thenReturn(bwc);
-
-            ExtractionPatientBatch ofResult = mock(ExtractionPatientBatch.class);
-            try (MockedStatic<ExtractionPatientBatch> mocked = mockStatic(ExtractionPatientBatch.class)) {
-                mocked.when(() -> ExtractionPatientBatch.of(any())).thenReturn(ofResult);
-
-                ExtractionPatientBatch extracted = mock(ExtractionPatientBatch.class);
-                when(extracted.isEmpty()).thenReturn(true);
-                when(extracted.resourceInclusionCounts(any())).thenReturn(Map.of());
-                when(batchCopierRedacter.transformBatch(eq(ofResult), anyMap(), any(BatchExclusions.class), any(RedactionIssues.class))).thenReturn(extracted);
-
-                ExtractionResourceBundle coreBundle = mock(ExtractionResourceBundle.class);
-                when(batchToCoreWriter.toCoreBundle(extracted)).thenReturn(coreBundle);
-
-                doReturn(Mono.empty()).when(spyService).writeBatch(eq(jobId.toString()), eq(extracted));
-
-                StepVerifier.create(spyService.processBatch(selection))
-                        .assertNext(res -> {
-                            assertThat(res.batchState()).isSameAs(skippedState);
-                            assertThat(res.issues()).isEmpty();
-                        })
-                        .verifyComplete();
-            }
-        }
     }
 
     // -------------------------------------------------------------------------
@@ -739,30 +570,6 @@ class ExtractDataServiceTest {
 
         void jobIsDeleted() {
             when(persistence.getJob(JOB_ID)).thenReturn(Optional.empty());
-        }
-
-        @Test
-        void writeBatch_success_completes() throws Exception {
-            ExtractionPatientBatch batch = mock(ExtractionPatientBatch.class);
-
-            StepVerifier.create(service.writeBatch("job", batch))
-                    .verifyComplete();
-
-            verify(resultFileManager).saveBatchToNDJSON("job", batch);
-        }
-
-        @Test
-        void writeBatch_whenIOException_emitsError() throws Exception {
-            ExtractionPatientBatch batch = mock(ExtractionPatientBatch.class);
-            doThrow(new IOException("disk full"))
-                    .when(resultFileManager).saveBatchToNDJSON(JOB_ID.toString(), batch);
-            jobIsLive();
-
-            StepVerifier.create(service.writeBatch(JOB_ID.toString(), batch))
-                    .verifyErrorSatisfies(e -> {
-                        assertThat(e).isInstanceOf(IOException.class);
-                        assertThat(e).hasMessageContaining("disk full");
-                    });
         }
 
         @Test
@@ -813,17 +620,6 @@ class ExtractDataServiceTest {
                         assertThat(e).isInstanceOf(IOException.class);
                         assertThat(e).hasMessageContaining("disk full");
                     });
-        }
-
-        @Test
-        void writeBatch_whenIOExceptionForDeletedJob_completes() throws Exception {
-            ExtractionPatientBatch batch = mock(ExtractionPatientBatch.class);
-            doThrow(new IOException("no such directory"))
-                    .when(resultFileManager).saveBatchToNDJSON(JOB_ID.toString(), batch);
-            jobIsDeleted();
-
-            StepVerifier.create(service.writeBatch(JOB_ID.toString(), batch))
-                    .verifyComplete();
         }
 
         @Test

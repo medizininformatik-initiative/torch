@@ -10,7 +10,6 @@ import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttri
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttributeGroup;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.ResourceExclusionEvent;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
-import de.medizininformatikinitiative.torch.model.extraction.ExtractionPatientBatch;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionResourceBundle;
 import de.medizininformatikinitiative.torch.model.extraction.ResourceExtractionInfo;
 import de.medizininformatikinitiative.torch.model.management.CopyTreeNode;
@@ -34,7 +33,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
@@ -167,35 +165,18 @@ class BatchCopierRedacterTest {
     }
 
     @Test
-    void transformBatch_threadsPatientIdFromBundleMapKey() throws Exception {
+    void transformBundle_forPatient_recordsPatientIdInExclusion() throws Exception {
         doThrow(new RedactionException("fail"))
                 .when(transformer)
                 .transformResource(any(), any());
 
-        ExtractionId idA = ExtractionId.fromRelativeUrl("Patient/a");
-        Resource resourceA = new Patient();
-        resourceA.setId("a");
-        ConcurrentHashMap<ExtractionId, Optional<Resource>> cacheA = new ConcurrentHashMap<>();
-        cacheA.put(idA, Optional.of(resourceA));
-        ExtractionResourceBundle bundleA = new ExtractionResourceBundle(
-                new ConcurrentHashMap<>(Map.of(idA, new ResourceExtractionInfo(Set.of("G1"), Map.of()))), cacheA);
-
-        ExtractionId idB = ExtractionId.fromRelativeUrl("Patient/b");
-        Resource resourceB = new Patient();
-        resourceB.setId("b");
-        ConcurrentHashMap<ExtractionId, Optional<Resource>> cacheB = new ConcurrentHashMap<>();
-        cacheB.put(idB, Optional.of(resourceB));
-        ExtractionResourceBundle bundleB = new ExtractionResourceBundle(
-                new ConcurrentHashMap<>(Map.of(idB, new ResourceExtractionInfo(Set.of("G1"), Map.of()))), cacheB);
-
-        ExtractionPatientBatch batch = new ExtractionPatientBatch(Map.of("pat-a", bundleA, "pat-b", bundleB), UUID.randomUUID());
-
         BatchExclusions exclusions = BatchExclusions.empty();
-        transformer.transformBatch(batch, Map.of(), exclusions, new RedactionIssues());
+        transformer.transformBundle(extractionBundle, Map.of(), exclusions, "pat-a", new RedactionIssues());
 
         assertThat(exclusions.getResourceExclusions())
+                .isNotEmpty()
                 .extracting(ResourceExclusionEvent::patientId)
-                .containsExactlyInAnyOrder("pat-a", "pat-b");
+                .containsOnly("pat-a");
     }
 
     @Nested

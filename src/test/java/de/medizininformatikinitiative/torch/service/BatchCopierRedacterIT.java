@@ -7,11 +7,9 @@ import de.medizininformatikinitiative.torch.Torch;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.BatchExclusions;
 import de.medizininformatikinitiative.torch.diagnostics.redaction.RedactionIssues;
 import de.medizininformatikinitiative.torch.exceptions.RedactionException;
-import de.medizininformatikinitiative.torch.model.consent.PatientBatchWithConsent;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttribute;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttributeGroup;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
-import de.medizininformatikinitiative.torch.model.extraction.ExtractionPatientBatch;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ExtractionRedactionWrapper;
 import de.medizininformatikinitiative.torch.model.management.PatientResourceBundle;
@@ -724,20 +722,16 @@ class BatchCopierRedacterIT {
         }
 
         @Nested
-        class transformBatch {
+        class TransformPatientBundle {
             @Test
             void testResourceWithKnownGroups() {
                 Condition condition = parser.parseResource(Condition.class, CONDITION);
                 Condition expectedResult = parser.parseResource(Condition.class, CONDITION_RESULT_WITHOUT_REFERENCE);
 
                 PatientResourceBundle bundle = new PatientResourceBundle("PatientBundle");
-                PatientBatchWithConsent consentBatch = PatientBatchWithConsent.fromList(List.of(bundle));
                 bundle.put(condition, "Condition1", true);
 
-                ExtractionPatientBatch result = batchCopierRedacter.transformBatch(ExtractionPatientBatch.of(consentBatch), attributeGroupMap, BatchExclusions.empty(), new RedactionIssues());
-
-                assertThat(result.bundles()).hasSize(1);
-                ExtractionResourceBundle resultBundle = result.get("PatientBundle");
+                ExtractionResourceBundle resultBundle = batchCopierRedacter.transformBundle(ExtractionResourceBundle.of(bundle), attributeGroupMap, BatchExclusions.empty(), "PatientBundle", new RedactionIssues());
 
                 assertThat(resultBundle.cache()).hasSize(1);
                 String actualJson = parser.setPrettyPrint(true).encodeResourceToString(resultBundle.markMissing(ExtractionId.fromRelativeUrl("Condition/2")).get());

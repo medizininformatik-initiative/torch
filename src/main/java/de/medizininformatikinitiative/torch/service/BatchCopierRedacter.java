@@ -6,7 +6,6 @@ import de.medizininformatikinitiative.torch.diagnostics.redaction.RedactionIssue
 import de.medizininformatikinitiative.torch.exceptions.RedactionException;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttributeGroup;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
-import de.medizininformatikinitiative.torch.model.extraction.ExtractionPatientBatch;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionResourceBundle;
 import de.medizininformatikinitiative.torch.model.extraction.ResourceExtractionInfo;
 import de.medizininformatikinitiative.torch.model.management.CopyTreeNode;
@@ -39,24 +38,6 @@ public class BatchCopierRedacter {
     public BatchCopierRedacter(ElementCopier copier, Redaction redaction) {
         this.copier = requireNonNull(copier);
         this.redaction = requireNonNull(redaction);
-    }
-
-    /**
-     * Transforms a batch of patients reactively.
-     *
-     * @param batch      Mono of PatientBatchWithConsent to be handled.
-     * @param groupMap   Immutable AttributeGroup Map shared between all Batches.
-     * @param exclusions records a {@code REDACTION_FAILURE} exclusion event per group for any resource isolated
-     *                   due to a transformation failure
-     * @param issues     collects required elements that redaction left absent or invalid
-     * @return Mono of transformed batch.
-     */
-    public ExtractionPatientBatch transformBatch(ExtractionPatientBatch batch, Map<String, AnnotatedAttributeGroup> groupMap,
-                                                  BatchExclusions exclusions, RedactionIssues issues) {
-        batch.bundles().entrySet().parallelStream().forEach(
-                entry -> transformBundle(entry.getValue(), groupMap, exclusions, entry.getKey(), issues)
-        );
-        return batch;
     }
 
     /**

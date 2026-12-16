@@ -22,6 +22,8 @@ For each patient batch, the reactive pipeline runs:
 7. **Copy + Redact** — `BatchCopierRedacter` applies StructureDefinition-driven attribute filters.
 8. **Write NDJSON** — `ResultFileManager` persists per-batch and core output files.
 
+Steps 7 and 8 run per patient: each patient is transformed, appended to the batch's `.tmp` file and its loaded resources are released before the next one starts. The file is moved into place after the last patient and deleted on any error, so a failed batch leaves no partial output. The `COPY_REDACT` timing sums the transformation only, not the writing.
+
 `ExtractDataService.processCore()` runs the same stages without consent on non-patient resources; an unmet must-have of a directly loaded group there fails the job (`FAILED`) instead of excluding patients.
 
 Diagnostics are recorded per batch in `BatchDiagnostics`: `BatchExclusions` collects patient and resource exclusions, `BatchDetails` per-`PipelineStage` timings. `DiagnosticsStore` writes them into a directory per batch, so a re-processed batch only touches its own files. Errors bubble up as `Mono#error`; `RetryabilityUtil` decides retry vs permanent fail.

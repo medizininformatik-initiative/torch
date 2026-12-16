@@ -3,7 +3,6 @@ package de.medizininformatikinitiative.torch.service;
 import de.medizininformatikinitiative.torch.management.CompartmentManager;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttribute;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
-import de.medizininformatikinitiative.torch.model.extraction.ExtractionPatientBatch;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionResourceBundle;
 import de.medizininformatikinitiative.torch.model.extraction.ResourceExtractionInfo;
 import de.medizininformatikinitiative.torch.model.management.ResourceAttribute;
@@ -20,8 +19,6 @@ import org.mockito.Mockito;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -39,21 +36,11 @@ class PatientBatchToCoreBundleWriterTest {
         writer = new PatientBatchToCoreBundleWriter(compartmentManager);
     }
 
-    // Helper: build an ExtractionPatientBatch from patient ResourceBundles
-    private ExtractionPatientBatch extractionBatchFrom(Map<String, ResourceBundle> patientBundles) {
-        Map<String, ExtractionResourceBundle> extractionBundles = new ConcurrentHashMap<>();
-        patientBundles.forEach((patientId, bundle) ->
-                extractionBundles.put(patientId, ExtractionResourceBundle.of(bundle))
-        );
-        // For these tests we don't pre-populate the batch-level coreBundle
-        return new ExtractionPatientBatch(extractionBundles, new ExtractionResourceBundle(), UUID.randomUUID());
-    }
-
     @Nested
-    class HandlePatientBundlesTests {
+    class MergePatientBundleTests {
 
         @Test
-        void updateCore_shouldMergeOnlyNonCompartmentResources() {
+        void mergePatientBundle_shouldMergeOnlyNonCompartmentResources() {
             ResourceBundle patientBundle = new ResourceBundle();
 
             ResourceGroup patientGroup = new ResourceGroup(ExtractionId.fromRelativeUrl("Patient/123"), "PG1");
@@ -74,12 +61,9 @@ class PatientBatchToCoreBundleWriterTest {
             when(compartmentManager.isInCompartment(ExtractionId.fromRelativeUrl("Patient/123"))).thenReturn(true);
             when(compartmentManager.isInCompartment(ExtractionId.fromRelativeUrl("Medication/456"))).thenReturn(false);
 
-            ExtractionPatientBatch batch = extractionBatchFrom(
-                    Map.of("patient1", patientBundle)
-            );
             ExtractionResourceBundle core = new ExtractionResourceBundle();
 
-            writer.updateCore(core, batch);
+            writer.mergePatientBundle(core, ExtractionResourceBundle.of(patientBundle));
 
             // Expect only medication resourceId in core
             assertThat(core.extractionInfoMap().keySet())
@@ -90,7 +74,7 @@ class PatientBatchToCoreBundleWriterTest {
         }
 
         @Test
-        void updateCore_shouldNotAddCompartmentResourcesToCore() {
+        void mergePatientBundle_shouldNotAddCompartmentResourcesToCore() {
             ResourceBundle patientBundle = new ResourceBundle();
 
             ResourceGroup patientGroup = new ResourceGroup(ExtractionId.fromRelativeUrl("Patient/999"), "PGX");
@@ -98,19 +82,16 @@ class PatientBatchToCoreBundleWriterTest {
 
             when(compartmentManager.isInCompartment(ExtractionId.fromRelativeUrl("Patient/999"))).thenReturn(true);
 
-            ExtractionPatientBatch batch = extractionBatchFrom(
-                    Map.of("p", patientBundle)
-            );
             ExtractionResourceBundle core = new ExtractionResourceBundle();
 
-            writer.updateCore(core, batch);
+            writer.mergePatientBundle(core, ExtractionResourceBundle.of(patientBundle));
 
             assertThat(core.extractionInfoMap()).isEmpty();
             assertThat(core.cache()).isEmpty();
         }
 
         @Test
-        void updateCore_shouldMergeCacheOnlyForNonCompartmentResources() {
+        void mergePatientBundle_shouldMergeCacheOnlyForNonCompartmentResources() {
             ResourceBundle patientBundle = new ResourceBundle();
 
             // ResourceIds
@@ -137,12 +118,9 @@ class PatientBatchToCoreBundleWriterTest {
             when(compartmentManager.isInCompartment(patientId)).thenReturn(true);
             when(compartmentManager.isInCompartment(medId)).thenReturn(false);
 
-            ExtractionPatientBatch batch = extractionBatchFrom(
-                    Map.of("patient1", patientBundle)
-            );
             ExtractionResourceBundle core = new ExtractionResourceBundle();
 
-            writer.updateCore(core, batch);
+            writer.mergePatientBundle(core, ExtractionResourceBundle.of(patientBundle));
 
             // Cache should contain only medication resource
             assertThat(core.cache().keySet())
@@ -152,7 +130,7 @@ class PatientBatchToCoreBundleWriterTest {
         }
 
         @Test
-        void updateCore_forMultiplePatients_shouldAccumulateNonCompartmentResources() {
+        void mergePatientBundle_forMultiplePatients_shouldAccumulateNonCompartmentResources() {
             ResourceBundle bundle1 = new ResourceBundle();
             ResourceBundle bundle2 = new ResourceBundle();
 
@@ -173,15 +151,10 @@ class PatientBatchToCoreBundleWriterTest {
             when(compartmentManager.isInCompartment(ExtractionId.fromRelativeUrl("Medication/201"))).thenReturn(false);
             when(compartmentManager.isInCompartment(ExtractionId.fromRelativeUrl("Medication/202"))).thenReturn(false);
 
-            ExtractionPatientBatch batch = extractionBatchFrom(
-                    Map.of(
-                            "patient1", bundle1,
-                            "patient2", bundle2
-                    )
-            );
             ExtractionResourceBundle core = new ExtractionResourceBundle();
 
-            writer.updateCore(core, batch);
+            writer.mergePatientBundle(core, ExtractionResourceBundle.of(bundle1));
+            writer.mergePatientBundle(core, ExtractionResourceBundle.of(bundle2));
 
             assertThat(core.extractionInfoMap().keySet())
                     .containsExactlyInAnyOrder(ExtractionId.fromRelativeUrl("Medication/201"), ExtractionId.fromRelativeUrl("Medication/202"));
@@ -189,9 +162,9 @@ class PatientBatchToCoreBundleWriterTest {
     }
 
     @Nested
-    class HandleSourceCoreBundleTests {
+    class MergeSourceCoreBundleTests {
         @Test
-        void updateCore_shouldMergeSourceCoreBundleIntoGlobalCore() {
+        void mergeSourceCoreBundle_shouldMergeSourceCoreBundleIntoGlobalCore() {
             // Existing global core with one resource
             ExtractionResourceBundle globalCore = new ExtractionResourceBundle();
             globalCore.extractionInfoMap().put(
@@ -210,14 +183,7 @@ class PatientBatchToCoreBundleWriterTest {
                     new ResourceExtractionInfo(Set.of("G-MED-1"), Map.of())
             );
 
-            ExtractionPatientBatch batch = new ExtractionPatientBatch(
-                    Map.of(), // no patient bundles in this scenario
-                    batchCore,
-                    UUID.randomUUID()
-            );
-
-            // No patient bundles, but updateCore should still merge the batch.coreBundle()
-            writer.updateCore(globalCore, batch);
+            writer.mergeSourceCoreBundle(globalCore, batchCore);
 
             assertThat(globalCore.extractionInfoMap().keySet())
                     .containsExactlyInAnyOrder(ExtractionId.fromRelativeUrl("Observation/1"), ExtractionId.fromRelativeUrl("Medication/777"));
@@ -232,7 +198,7 @@ class PatientBatchToCoreBundleWriterTest {
         }
 
         @Test
-        void updateCore_shouldMergeSourceCoreCache() {
+        void mergeSourceCoreBundle_shouldMergeSourceCoreCache() {
             ExtractionId organization = ExtractionId.fromRelativeUrl("Organization/501");
 
             ExtractionResourceBundle globalCore = new ExtractionResourceBundle();
@@ -242,13 +208,7 @@ class PatientBatchToCoreBundleWriterTest {
             org.setId("Organization/501");
             batchCore.cache().put(organization, Optional.of(org));
 
-            ExtractionPatientBatch batch = new ExtractionPatientBatch(
-                    Map.of(),
-                    batchCore,
-                    UUID.randomUUID()
-            );
-
-            writer.updateCore(globalCore, batch);
+            writer.mergeSourceCoreBundle(globalCore, batchCore);
 
             assertThat(globalCore.cache().keySet())
                     .containsExactly(organization);
