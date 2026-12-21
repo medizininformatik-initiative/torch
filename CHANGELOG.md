@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [v1.1.3] - 2026-12-21
+
+This release contains all changes of v1.2.0-alpha.1. The inclusion criteria check stays experimental and off by
+default.
+
+### Added
+
+- Record Group And Reason For Must-Have Patient Exclusions [#1482](https://github.com/medizininformatik-initiative/torch/pull/1482)
+
+### Changed
+
+- Stream Copy, Redaction And NDJSON Writing Per Patient [#1477](https://github.com/medizininformatik-initiative/torch/pull/1477)
+
 ## [v1.2.0-alpha.1] - 2026-12-08
 
 ### Added
