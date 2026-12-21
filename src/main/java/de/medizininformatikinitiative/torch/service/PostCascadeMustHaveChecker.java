@@ -7,6 +7,7 @@ import de.medizininformatikinitiative.torch.model.management.ResourceGroup;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -41,5 +42,22 @@ public class PostCascadeMustHaveChecker {
         }
 
         return bundle;
+    }
+
+    /**
+     * Finds the first must-have group, in the given order, that has no valid resource left in the bundle.
+     *
+     * @return the ID of that group, or empty if every must-have group still has a valid resource
+     */
+    public Optional<String> firstMissingGroup(ResourceBundle bundle, Collection<AnnotatedAttributeGroup> directGroups) {
+        Set<String> survivingGroupIds = bundle.getValidResourceGroups().stream()
+                .map(ResourceGroup::groupId)
+                .collect(Collectors.toSet());
+
+        return directGroups.stream()
+                .filter(AnnotatedAttributeGroup::hasMustHave)
+                .map(AnnotatedAttributeGroup::id)
+                .filter(groupId -> !survivingGroupIds.contains(groupId))
+                .findFirst();
     }
 }

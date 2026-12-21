@@ -7,6 +7,8 @@ import de.medizininformatikinitiative.torch.diagnostics.BatchProgressRegistry;
 import de.medizininformatikinitiative.torch.diagnostics.ConsentAudit;
 import de.medizininformatikinitiative.torch.diagnostics.PipelineStage;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.BatchExclusions;
+import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionEvent;
+import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionReason;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionStage;
 import de.medizininformatikinitiative.torch.diagnostics.redaction.RedactionIssues;
 import de.medizininformatikinitiative.torch.exceptions.ConsentViolatedException;
@@ -481,13 +483,12 @@ public class ExtractDataService {
     ) {
         Set<String> survivingPatientIds = batch.bundles().entrySet().stream()
                 .filter(entry -> {
-                    try {
-                        postCascadeMustHaveChecker.validate(entry.getValue().bundle(), directPatientGroups);
-                        return true;
-                    } catch (MustHaveViolatedException e) {
-                        batch.batchExclusions().addPatientExclusion(PatientExclusionStage.CASCADING_DELETE, entry.getKey());
-                        return false;
-                    }
+                    Optional<String> missingGroup =
+                            postCascadeMustHaveChecker.firstMissingGroup(entry.getValue().bundle(), directPatientGroups);
+                    missingGroup.ifPresent(groupId -> batch.batchExclusions().addPatientExclusion(
+                            new PatientExclusionEvent(PatientExclusionStage.CASCADING_DELETE, entry.getKey(), groupId,
+                                    PatientExclusionReason.CASCADING_DELETE, "")));
+                    return missingGroup.isEmpty();
                 })
                 .map(Map.Entry::getKey)
                 .collect(Collectors.toSet());

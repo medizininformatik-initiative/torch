@@ -14,6 +14,8 @@ When an attribute group has an active must-have constraint:
 - A resource satisfies the group's must-have requirement if its `meta.profile` matches the group's `groupReference` **and** every `mustHave: true` attribute has a value — i.e., the FHIRPath expression for that attribute returns at least one result (including values present via extensions).
 - A patient is **retained** in the result if at least one resource of that group satisfies the requirement.
 - A patient is **dropped** from the result if none of their resources satisfy the requirement for that group.
+  The [patient exclusions](../api/diagnostics.md#patient-exclusions) name the first such group and whether its search
+  found no resource, the consent check removed all of them, or none fulfilled the must-have attributes.
 
 When a group has no user-declared `mustHave: true` attribute, the group is optional: all patients are retained regardless of whether they have any resources for that group.
 

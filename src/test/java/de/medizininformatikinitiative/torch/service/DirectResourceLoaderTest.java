@@ -10,6 +10,7 @@ import de.medizininformatikinitiative.torch.diagnostics.MustHaveEvaluation;
 import de.medizininformatikinitiative.torch.diagnostics.consent.ConsentConsideredResourceEvent;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.BatchExclusions;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionEvent;
+import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionReason;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionStage;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.ResourceExclusionEvent;
 import de.medizininformatikinitiative.torch.exceptions.MustHaveViolatedException;
@@ -474,7 +475,8 @@ class DirectResourceLoaderTest {
             assertThat(safeSet).isEmpty();
 
             assertThat(batchWithConsent.diagnostics().batchExclusions().getPatientExclusions()).containsExactly(
-                    new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, "1")
+                    new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, "1", "test", PatientExclusionReason.MUST_HAVE,
+                            "found=1 consent-excluded=0 must-have-violated=0")
             );
         }
 
@@ -520,6 +522,46 @@ class DirectResourceLoaderTest {
             assertThat(batch.diagnostics().batchExclusions().getResourceExclusions()).containsExactly(
                     new ResourceExclusionEvent(CONSENT, "procedure", "Procedure/p-outside", "outside", "", "OUTSIDE_PERIODS")
             );
+            assertThat(batch.diagnostics().batchExclusions().getPatientExclusions()).containsExactly(
+                    new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, "outside", "procedure",
+                            PatientExclusionReason.CONSENT, "found=1 consent-excluded=1 must-have-violated=0")
+            );
+        }
+
+        @Test
+        void directLoadPatientCompartment_mustHaveGroupWithoutResources_recordsNoResourcesFound() {
+            var mustHaveAttr = new AnnotatedAttribute("Observation.code", "Observation.code", true);
+            var group = new AnnotatedAttributeGroup("lab", "Observation", "groupId", List.of(mustHaveAttr), List.of());
+            var batch = PatientBatchWithConsent.fromList(List.of(new PatientResourceBundle("1")));
+
+            when(dataStore.search(any(), any())).thenReturn(Flux.empty());
+
+            StepVerifier.create(directResourceLoader.directLoadPatientCompartment(List.of(group), batch))
+                    .assertNext(result -> assertThat(result.patientBatch().ids()).isEmpty())
+                    .verifyComplete();
+
+            assertThat(batch.diagnostics().batchExclusions().getPatientExclusions()).containsExactly(
+                    new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, "1", "lab",
+                            PatientExclusionReason.NO_RESOURCES_FOUND, "found=0 consent-excluded=0 must-have-violated=0")
+            );
+        }
+
+        @Test
+        void directLoadPatientCompartment_severalFailingMustHaveGroups_recordsOnlyFirstGroup() {
+            var mustHaveAttr = new AnnotatedAttribute("Observation.code", "Observation.code", true);
+            var first = new AnnotatedAttributeGroup("first", "Observation", "groupId", List.of(mustHaveAttr), List.of());
+            var second = new AnnotatedAttributeGroup("second", "Observation", "groupId", List.of(mustHaveAttr), List.of());
+            var batch = PatientBatchWithConsent.fromList(List.of(new PatientResourceBundle("1")));
+
+            when(dataStore.search(any(), any())).thenReturn(Flux.empty());
+
+            StepVerifier.create(directResourceLoader.directLoadPatientCompartment(List.of(first, second), batch))
+                    .assertNext(result -> assertThat(result.patientBatch().ids()).isEmpty())
+                    .verifyComplete();
+
+            assertThat(batch.diagnostics().batchExclusions().getPatientExclusions())
+                    .extracting(PatientExclusionEvent::groupId)
+                    .containsExactly("first");
         }
 
         @Test
@@ -719,7 +761,8 @@ class DirectResourceLoaderTest {
                     .verifyComplete();
 
             assertThat(batchWithConsent.diagnostics().batchExclusions().getPatientExclusions()).containsExactly(
-                    new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, "1")
+                    new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, "1", "test", PatientExclusionReason.MUST_HAVE,
+                            "found=1 consent-excluded=0 must-have-violated=1")
             );
             assertThat(batchWithConsent.diagnostics().batchExclusions().getResourceExclusions()).containsExactly(
                     new ResourceExclusionEvent(MUST_HAVE, "test", "Observation/xyz", "1",

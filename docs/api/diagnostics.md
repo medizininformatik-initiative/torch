@@ -33,10 +33,11 @@ their corresponding resources will not be processed further and the patient is t
 
 ### Example
 ```csv
-"Batch-ID","Stage","Patient-ID"
-"fe95e52b-7db6-428b-b610-df697b13dae0","DIRECT_LOAD","pat-2"
-"fe95e52b-7db6-428b-b610-df697b13dae0","DIRECT_LOAD","pat-3"
-"fe95e52b-7db6-428b-b610-df697b13dae0","CONSENT","pat-1"
+"Batch-ID","Stage","Patient-ID","Group","Reason","Detail"
+"fe95e52b-7db6-428b-b610-df697b13dae0","DIRECT_LOAD","pat-2","lab-group","NO_RESOURCES_FOUND","found=0 consent-excluded=0 must-have-violated=0"
+"fe95e52b-7db6-428b-b610-df697b13dae0","DIRECT_LOAD","pat-3","med-adm-group","MUST_HAVE","found=2 consent-excluded=1 must-have-violated=1"
+"fe95e52b-7db6-428b-b610-df697b13dae0","CASCADING_DELETE","pat-4","med-adm-group","CASCADING_DELETE",""
+"fe95e52b-7db6-428b-b610-df697b13dae0","CONSENT_FETCH","pat-1","","",""
 ```
 
 ### Explanation
@@ -46,14 +47,32 @@ their corresponding resources will not be processed further and the patient is t
 | `Batch-ID`   | The ID of the batch in which the patient was part of                                                                         |
 | `Stage`      | The stage at which the patient was excluded (one of `CONSENT_FETCH`, `INCLUSION_CONSENT`, `DIRECT_LOAD`, `CASCADING_DELETE`) |
 | `Patient-ID` | The ID of the patient that was excluded                                                                                      |
+| `Group`      | For `DIRECT_LOAD` and `CASCADING_DELETE`: the ID of the must-have AttributeGroup that excluded the patient; empty otherwise   |
+| `Reason`     | For `DIRECT_LOAD` and `CASCADING_DELETE`: why that group excluded the patient (see below); empty otherwise                   |
+| `Detail`     | For `DIRECT_LOAD`: the patient's resource counts of that group (see below); empty otherwise                                   |
 
+A patient is excluded at `DIRECT_LOAD` or `CASCADING_DELETE` when a group with a `mustHave` attribute has no valid
+resource for them (see [Must-Have](../implementation/must-have.md)). Only the **first** such group is reported: at
+`DIRECT_LOAD` in processing order, at `CASCADING_DELETE` in CRTDL order. Further failing groups are not listed.
 
-In some cases it is not trivial to state a single reason why a patient was excluded. For example, if there are 10 resources
-discarded at direct load, and then due to chained must-have constraints other 10 resources are discarded during cascading
-delete, there might no resources be left for the patient, which is then marked as excluded. In this case there is no
-single reason responsible for the exclusion, but multiple reasons (direct load, must-have constraints with different attributes, etc.).
-Therefore, only the *stage* at which a patient is excluded is marked.
-It might still be possible to deduce the reason for which the patient was excluded by examining the resource exclusions. 
+#### Reasons for Patient Exclusions
+
+- `NO_RESOURCES_FOUND` (`DIRECT_LOAD`): the group's search returned no resource for the patient. Nothing about these
+  resources appears in the resource exclusions, so check the group's filters (codes, dates, profile) against the
+  patient's data.
+- `CONSENT` (`DIRECT_LOAD`): resources were found, but the consent check removed all of them. The
+  [resource exclusions](#resource-exclusions) list them with reason `CONSENT` and the consent outcome in `Detail`.
+- `MUST_HAVE` (`DIRECT_LOAD`): at least one resource passed the consent check, but none fulfilled the group's
+  must-have attributes. Violations are listed in the resource exclusions with reason `MUST_HAVE`.
+- `CASCADING_DELETE` (`CASCADING_DELETE`): the group had valid resources after direct load, but reference resolution
+  and cascading delete removed all of them.
+
+For `DIRECT_LOAD`, `Detail` holds the patient's resource counts of the group, e.g.
+`found=2 consent-excluded=1 must-have-violated=1`: resources returned by the search, removed by the consent check, and
+violating a must-have attribute. A resource that is neither consent-excluded nor violating must-have but still does not
+count (e.g. because its profile does not match the group) is only included in `found`.
+
+The resource exclusions show what happened to the individual resources of the patient (search for the `Patient-ID`).
 
 ---
 
@@ -63,11 +82,11 @@ A CSV file where each row represents a single resource exclusion event that occu
 
 ### Example
 ```csv
-"Batch-ID","Reason","Group","Attribute","Resource-ID","Patient-ID"
-"fe95e52b-7db6-428b-b610-df697b13dae0","MUST_HAVE","med-adm-group","MedicationAdministration.category","MedicationAdministration/med-adm-1","pat-1"
-"fe95e52b-7db6-428b-b610-df697b13dae0","MUST_HAVE","med-adm-group","MedicationAdministration.category","MedicationAdministration/med-adm-2","pat-2"
-"3e8ed3b3-92b2-431c-b311-5fda0aa18460","CONSENT","med-adm-group","","MedicationAdministration/med-adm-3","pat-3"
-"3e8ed3b3-92b2-431c-b311-5fda0aa18460","CASCADING_DELETE","med-adm-group","","MedicationAdministration/med-adm-4","pat-3"
+"Batch-ID","Reason","Group","Attribute","Resource-ID","Patient-ID","Detail"
+"fe95e52b-7db6-428b-b610-df697b13dae0","MUST_HAVE","med-adm-group","MedicationAdministration.category","MedicationAdministration/med-adm-1","pat-1",""
+"fe95e52b-7db6-428b-b610-df697b13dae0","MUST_HAVE","med-adm-group","MedicationAdministration.category","MedicationAdministration/med-adm-2","pat-2",""
+"3e8ed3b3-92b2-431c-b311-5fda0aa18460","CONSENT","med-adm-group","","MedicationAdministration/med-adm-3","pat-3","OUTSIDE_PERIODS"
+"3e8ed3b3-92b2-431c-b311-5fda0aa18460","CASCADING_DELETE","med-adm-group","","MedicationAdministration/med-adm-4","pat-3",""
 ```
 
 ### Explanation
@@ -80,6 +99,7 @@ A CSV file where each row represents a single resource exclusion event that occu
 | `Attribute`   | The attribute reference that might be the reason for the exclusion (can be empty)                                              |
 | `Resource-ID` | The ID of the excluded resource                                                                                                |
 | `Patient-ID`  | The ID of the patient corresponding to the resource (can be empty if it is a core resource)                                    |
+| `Detail`      | Further detail on the reason (can be empty); for `CONSENT` the outcome of the consent check, e.g. `OUTSIDE_PERIODS` or `NO_DATE_VALUE` |
 
 
 ### Reasons for Resource Exclusions

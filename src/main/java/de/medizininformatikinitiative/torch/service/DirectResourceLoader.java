@@ -5,6 +5,8 @@ import de.medizininformatikinitiative.torch.consent.ConsentValidator;
 import de.medizininformatikinitiative.torch.diagnostics.MustHaveEvaluation;
 import de.medizininformatikinitiative.torch.diagnostics.consent.ConsentConsideredResourceEvent;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.BatchExclusions;
+import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionEvent;
+import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionReason;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionStage;
 import de.medizininformatikinitiative.torch.exceptions.MustHaveViolatedException;
 import de.medizininformatikinitiative.torch.management.PatientLinkResolver;
@@ -26,6 +28,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -224,6 +227,25 @@ public class DirectResourceLoader {
         return null;
     }
 
+    /**
+     * Counts one patient's resources of one attribute group along the direct load, to explain why the group
+     * excluded the patient.
+     */
+    private static final class GroupResourceCounts {
+        int found;
+        int passedConsent;
+        int mustHaveViolated;
+
+        PatientExclusionEvent toExclusion(String patientId, String groupId) {
+            PatientExclusionReason reason = found == 0 ? PatientExclusionReason.NO_RESOURCES_FOUND
+                    : passedConsent == 0 ? PatientExclusionReason.CONSENT
+                    : PatientExclusionReason.MUST_HAVE;
+            String detail = "found=%d consent-excluded=%d must-have-violated=%d"
+                    .formatted(found, found - passedConsent, mustHaveViolated);
+            return new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, patientId, groupId, reason, detail);
+        }
+    }
+
     private record ResourceWithPatientId(DomainResource resource, String patientId) {
         private ResourceWithPatientId {
             requireNonNull(resource);
@@ -255,11 +277,14 @@ public class DirectResourceLoader {
         }
 
         Map<String, PatientResourceBundle> mutableBundles = batch.bundles();
+        Map<String, GroupResourceCounts> counts = new HashMap<>();
 
         var resourceFlux = groupQueries(group)
                 .concatMap(query -> executeQueryWithBatch(batch.patientBatch(), query))
                 .mapNotNull(resource -> extractPatientId(resource, batch, group))
-                .concatMap(tuple -> applyConsent(tuple, batch, group));
+                .doOnNext(tuple -> counts.computeIfAbsent(tuple.patientId(), id -> new GroupResourceCounts()).found++)
+                .concatMap(tuple -> applyConsent(tuple, batch, group))
+                .doOnNext(tuple -> counts.get(tuple.patientId()).passedConsent++);
 
         if (AnnotatedAttributeGroup.PATIENT.equals(group.resourceType())) {
             String targetProfile = group.groupReference();
@@ -289,6 +314,7 @@ public class DirectResourceLoader {
                         safeGroup.add(tuple.patientId);
                         bundle.put(tuple.resource, group.id(), true);
                     } else if (eval instanceof MustHaveEvaluation.Violated v) {
+                        counts.get(tuple.patientId).mustHaveViolated++;
                         bundle.put(tuple.resource, group.id(), false);
                         batch.batchExclusions().addMustHaveExclusion(group.id(),
                                 ResourceUtils.getRelativeURL(tuple.resource).toRelativeUrl(), v.firstViolated().attributeRef(),
@@ -301,7 +327,8 @@ public class DirectResourceLoader {
                         removed.removeAll(safeGroup);
 
                         if (!removed.isEmpty()) {
-                            removed.forEach(pat -> batch.batchExclusions().addPatientExclusion(PatientExclusionStage.DIRECT_LOAD, pat));
+                            removed.forEach(pat -> batch.batchExclusions().addPatientExclusion(
+                                    counts.getOrDefault(pat, new GroupResourceCounts()).toExclusion(pat, group.id())));
                         }
                     }
                     safeSet.retainAll(safeGroup);
