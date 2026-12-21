@@ -2,6 +2,7 @@ package de.medizininformatikinitiative.torch;
 
 import de.medizininformatikinitiative.torch.diagnostics.PipelineStage;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionEvent;
+import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionReason;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.PatientExclusionStage;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.ResourceExclusionEvent;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.ResourceExclusionReason;
@@ -380,9 +381,12 @@ public class DiagnosticsBlackBoxIT {
         });
 
         assertThat(exclusions.getPatientExclusions()).containsExactlyInAnyOrder(
-                new PatientExclusionEvent(PatientExclusionStage.CASCADING_DELETE, "pat-1"),
-                new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, "pat-2"),
-                new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, "pat-3"));
+                new PatientExclusionEvent(PatientExclusionStage.CASCADING_DELETE, "pat-1", "med-adm-group",
+                        PatientExclusionReason.CASCADING_DELETE, ""),
+                new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, "pat-2", "med-adm-group",
+                        PatientExclusionReason.MUST_HAVE, "found=1 consent-excluded=0 must-have-violated=1"),
+                new PatientExclusionEvent(PatientExclusionStage.DIRECT_LOAD, "pat-3", "med-adm-group",
+                        PatientExclusionReason.NO_RESOURCES_FOUND, "found=0 consent-excluded=0 must-have-violated=0"));
         assertThat(exclusions.getResourceExclusions()).containsExactlyInAnyOrder(
                 new ResourceExclusionEvent(ResourceExclusionReason.MUST_HAVE,
                         "med-adm-group", "MedicationAdministration/med-adm-2", "pat-2", "MedicationAdministration.partOf", ""),
@@ -509,7 +513,8 @@ public class DiagnosticsBlackBoxIT {
         });
 
         assertThat(exclusions.getPatientExclusions()).containsExactly(
-                new PatientExclusionEvent(PatientExclusionStage.CASCADING_DELETE, "pat-4"));
+                new PatientExclusionEvent(PatientExclusionStage.CASCADING_DELETE, "pat-4", "med-adm-group",
+                        PatientExclusionReason.CASCADING_DELETE, ""));
         assertThat(exclusions.getResourceExclusions()).containsExactlyInAnyOrder(
                 new ResourceExclusionEvent(ResourceExclusionReason.REFERENCE_NOT_FOUND,
                         "cond-group", "Condition/cond-99", "pat-4", "", ""),

@@ -14,6 +14,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -59,6 +60,31 @@ class PostCascadeMustHaveCheckerTest {
         assertThatThrownBy(() -> checker.validate(bundle, List.of(requiredA, requiredB)))
                 .isInstanceOf(MustHaveViolatedException.class)
                 .hasMessageContaining("group-b");
+    }
+
+    @Test
+    void firstMissingGroup_returnsFirstRequiredGroupWithoutValidResourceInGivenOrder() {
+        ResourceBundle bundle = new ResourceBundle();
+
+        // group-a is missing too, but is never looked at once group-b is found
+        lenient().when(requiredA.hasMustHave()).thenReturn(true);
+        lenient().when(requiredA.id()).thenReturn("group-a");
+        when(requiredB.hasMustHave()).thenReturn(true);
+        when(requiredB.id()).thenReturn("group-b");
+
+        assertThat(checker.firstMissingGroup(bundle, List.of(requiredB, requiredA))).contains("group-b");
+    }
+
+    @Test
+    void firstMissingGroup_whenAllRequiredGroupsSurvive_isEmpty() {
+        ResourceBundle bundle = new ResourceBundle();
+        bundle.addResourceGroupValidity(new ResourceGroup(new ExtractionId("Observation", "1"), "group-a"), true);
+
+        when(requiredA.hasMustHave()).thenReturn(true);
+        when(requiredA.id()).thenReturn("group-a");
+        when(optionalC.hasMustHave()).thenReturn(false);
+
+        assertThat(checker.firstMissingGroup(bundle, List.of(requiredA, optionalC))).isEmpty();
     }
 
     @Test
