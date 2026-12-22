@@ -115,15 +115,13 @@ class JobPersistenceServiceTest {
         return new Job(
                 jobId,
                 JobStatus.RUNNING_GET_COHORT, WorkUnitState.initNow(),
-                10,
-                Map.of(s1.batchId(), s1, s2.batchId(), s2),
+                Map.of(s1.batchId(), s1, s2.batchId(), s2), WorkUnitState.initNow(), 10,
                 Instant.now(),
                 Instant.now(),
                 Optional.empty(),
                 List.of(),
                 EMPTY_PARAMETERS,
                 JobPriority.NORMAL,
-                WorkUnitState.initNow(),
                 0L);
     }
 
@@ -159,7 +157,7 @@ class JobPersistenceServiceTest {
             persistenceService.createJob(EMPTY_PARAMETERS.crtdl(), EMPTY_PARAMETERS.paramBatch(), null);
 
             PatientBatch batch = new PatientBatch(List.of("A", "B"), UUID.randomUUID());
-            persistenceService.saveBatch(batch, jobId);
+            persistenceService.persistCohortIds(batch, jobId);
 
             Path batchFile = baseDir
                     .resolve(jobId.toString())
@@ -231,7 +229,7 @@ class JobPersistenceServiceTest {
             // initial job state
             assertThat(actual.status()).isEqualTo(JobStatus.PENDING);
             assertThat(actual.cohortSize()).isZero();
-            assertThat(actual.batches()).isEmpty();
+            assertThat(actual.batchStates()).isEmpty();
             assertThat(actual.priority()).isEqualTo(JobPriority.NORMAL);
             assertThat(actual.parameters()).isEqualTo(EMPTY_PARAMETERS);
 
@@ -255,8 +253,8 @@ class JobPersistenceServiceTest {
             PatientBatch pb1 = new PatientBatch(List.of("A", "B"), UUID.randomUUID());
             PatientBatch pb2 = new PatientBatch(List.of("X", "Y"), UUID.randomUUID());
 
-            persistenceService.saveBatch(pb1, jobId);
-            persistenceService.saveBatch(pb2, jobId);
+            persistenceService.persistCohortIds(pb1, jobId);
+            persistenceService.persistCohortIds(pb2, jobId);
 
             assertThat(persistenceService.loadBatch(jobId, pb2.batchId()))
                     .isEqualTo(pb2);
@@ -359,7 +357,7 @@ class JobPersistenceServiceTest {
             doNothing().when(io).createDirectories(any());
             when(io.newBufferedWriter(any())).thenThrow(new IOException("boom"));
 
-            assertThatThrownBy(() -> service.saveBatch(batch, UUID.randomUUID()))
+            assertThatThrownBy(() -> service.persistCohortIds(batch, UUID.randomUUID()))
                     .isInstanceOf(IOException.class)
                     .hasMessageContaining("boom");
         }
@@ -442,8 +440,7 @@ class JobPersistenceServiceTest {
             Job crashed = new Job(
                     jobId,
                     JobStatus.RUNNING_PROCESS_CORE, WorkUnitState.initNow(),
-                    10,
-                    Map.of(),
+                    Map.of(), WorkUnitState.startNow(), 10,
                     clock.instant(),
                     clock.instant(),
                     Optional.empty(),
@@ -451,7 +448,6 @@ class JobPersistenceServiceTest {
                     EMPTY_PARAMETERS,
                     JobPriority.NORMAL,
                     // IN_PROGRESS
-                    WorkUnitState.startNow(),
                     0L);
 
             Files.writeString(jobDir.resolve("job.json"), MAPPER.writeValueAsString(crashed));
@@ -488,15 +484,13 @@ class JobPersistenceServiceTest {
             Job crashed = new Job(
                     jobId,
                     JobStatus.RUNNING_PROCESS_BATCH, WorkUnitState.initNow(),
-                    10,
-                    Map.of(batchId, inProgress),
+                    Map.of(batchId, inProgress), WorkUnitState.initNow(), 10,
                     clock.instant(),
                     clock.instant(),
                     Optional.empty(),
                     List.of(),
                     EMPTY_PARAMETERS,
                     JobPriority.NORMAL,
-                    WorkUnitState.initNow(),
                     0L);
 
             Files.writeString(jobDir.resolve("job.json"), MAPPER.writeValueAsString(crashed));
@@ -504,16 +498,16 @@ class JobPersistenceServiceTest {
             JobPersistenceService restarted = restart();
 
             Job resumed = restarted.getJob(jobId).orElseThrow();
-            assertThat(resumed.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
+            assertThat(resumed.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
 
             Job persisted = MAPPER.readValue(Files.readString(jobDir.resolve("job.json")), Job.class);
-            assertThat(persisted.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
+            assertThat(persisted.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
 
             PatientBatch pb = restarted.loadBatch(jobId, batchId);
             assertThat(pb.ids()).containsExactly("A", "B");
 
             Job afterTake = restarted.getJob(jobId).orElseThrow();
-            assertThat(afterTake.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
+            assertThat(afterTake.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
         }
 
         @Test
@@ -529,15 +523,13 @@ class JobPersistenceServiceTest {
             Job job = new Job(
                     jobId,
                     JobStatus.RUNNING_PROCESS_BATCH, WorkUnitState.initNow(),
-                    10,
-                    Map.of(batchId, init),
+                    Map.of(batchId, init), WorkUnitState.initNow(), 10,
                     clock.instant(),
                     clock.instant(),
                     Optional.empty(),
                     List.of(),
                     EMPTY_PARAMETERS,
                     JobPriority.NORMAL,
-                    WorkUnitState.initNow(),
                     0L);
 
             Files.writeString(jobDir.resolve("job.json"), MAPPER.writeValueAsString(job));
@@ -545,10 +537,10 @@ class JobPersistenceServiceTest {
             JobPersistenceService restarted = restart();
 
             Job loaded = restarted.getJob(jobId).orElseThrow();
-            assertThat(loaded.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
+            assertThat(loaded.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
 
             Job persisted = MAPPER.readValue(Files.readString(jobDir.resolve("job.json")), Job.class);
-            assertThat(persisted.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
+            assertThat(persisted.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
         }
 
         @Test
@@ -560,8 +552,7 @@ class JobPersistenceServiceTest {
             Job completedButHasCore = new Job(
                     jobId,
                     JobStatus.COMPLETED, WorkUnitState.initNow(),
-                    10,
-                    Map.of(),
+                    Map.of(), WorkUnitState.startNow(), 10,
                     clock.instant(),
                     clock.instant(),
                     Optional.of(clock.instant()),
@@ -569,7 +560,6 @@ class JobPersistenceServiceTest {
                     EMPTY_PARAMETERS,
                     JobPriority.NORMAL,
                     // even if persisted wrongly, final job should not resume
-                    WorkUnitState.startNow(),
                     0L);
 
             Files.writeString(jobDir.resolve("job.json"), MAPPER.writeValueAsString(completedButHasCore));
@@ -588,8 +578,7 @@ class JobPersistenceServiceTest {
             Job noCoreState = new Job(
                     jobId,
                     JobStatus.RUNNING_PROCESS_CORE, WorkUnitState.initNow(),
-                    10,
-                    Map.of(),
+                    Map.of(), WorkUnitState.initNow(), 10,
                     clock.instant(),
                     clock.instant(),
                     Optional.empty(),
@@ -597,7 +586,6 @@ class JobPersistenceServiceTest {
                     EMPTY_PARAMETERS,
                     JobPriority.NORMAL,
                     // coreState missing
-                    WorkUnitState.initNow(),
                     0L);
 
             Files.writeString(jobDir.resolve("job.json"), MAPPER.writeValueAsString(noCoreState));
@@ -658,15 +646,13 @@ class JobPersistenceServiceTest {
             Job job = new Job(
                     jobId,
                     JobStatus.RUNNING_PROCESS_BATCH, WorkUnitState.initNow(),
-                    10,
-                    Map.of(batchId, tempFailed),
+                    Map.of(batchId, tempFailed), WorkUnitState.initNow(), 10,
                     Instant.now(),
                     Instant.now(),
                     Optional.empty(),
                     List.of(),
                     EMPTY_PARAMETERS,
                     JobPriority.NORMAL,
-                    WorkUnitState.initNow(),
                     0L);
 
             persistJob(jobDir, job);
@@ -678,14 +664,14 @@ class JobPersistenceServiceTest {
 
             Job updated = service.getJob(jobId).orElseThrow();
 
-            assertThat(updated.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.TEMP_FAILED);
+            assertThat(updated.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.TEMP_FAILED);
 
             // escalation
             assertThat(updated.status()).isEqualTo(JobStatus.TEMP_FAILED); // rename if needed
 
             Job persisted = MAPPER.readValue(Files.readString(jobDir.resolve("job.json")), Job.class);
             assertThat(persisted.status()).isEqualTo(JobStatus.TEMP_FAILED);
-            assertThat(persisted.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.TEMP_FAILED);
+            assertThat(persisted.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.TEMP_FAILED);
         }
 
         @Test
@@ -700,15 +686,13 @@ class JobPersistenceServiceTest {
             Job job = new Job(
                     jobId,
                     JobStatus.RUNNING_PROCESS_BATCH, WorkUnitState.initNow(),
-                    10,
-                    Map.of(batchId, init),
+                    Map.of(batchId, init), WorkUnitState.initNow(), 10,
                     Instant.now(),
                     Instant.now(),
                     Optional.empty(),
                     List.of(),
                     EMPTY_PARAMETERS,
                     JobPriority.NORMAL,
-                    WorkUnitState.initNow(),
                     0L
             );
 
@@ -718,12 +702,12 @@ class JobPersistenceServiceTest {
 
             Job updated = service.getJob(jobId).orElseThrow();
 
-            assertThat(updated.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.FAILED);
+            assertThat(updated.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.FAILED);
             assertThat(updated.status()).isEqualTo(JobStatus.FAILED);
 
             Job persisted = MAPPER.readValue(Files.readString(jobDir.resolve("job.json")), Job.class);
             assertThat(persisted.status()).isEqualTo(JobStatus.FAILED);
-            assertThat(persisted.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.FAILED);
+            assertThat(persisted.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.FAILED);
         }
     }
 
@@ -752,7 +736,7 @@ class JobPersistenceServiceTest {
 
             Job job = service.getJob(jobId).orElseThrow();
             assertThat(job.cohortSize()).isEqualTo(3);
-            assertThat(job.batches()).hasSize(2); // Batch size is 2, so 3 patients = 2 batches
+            assertThat(job.batchStates()).hasSize(2); // Batch size is 2, so 3 patients = 2 batches
             assertThat(job.status()).isEqualTo(JobStatus.RUNNING_PROCESS_BATCH);
         }
 
@@ -768,12 +752,12 @@ class JobPersistenceServiceTest {
         @Test
         void tryStartBatch_TransitionsStatus() {
             service.onCohortSuccess(jobId, List.of("P1"), Optional.empty());
-            UUID batchId = service.getJob(jobId).orElseThrow().batches().keySet().iterator().next();
+            UUID batchId = service.getJob(jobId).orElseThrow().batchStates().keySet().iterator().next();
 
             boolean started = service.tryStartBatch(jobId, batchId);
 
             assertThat(started).isTrue();
-            assertThat(service.getJob(jobId).orElseThrow().batches().get(batchId).status())
+            assertThat(service.getJob(jobId).orElseThrow().batchStates().get(batchId).status())
                     .isEqualTo(WorkUnitStatus.IN_PROGRESS);
         }
 
@@ -795,12 +779,12 @@ class JobPersistenceServiceTest {
         @Test
         void onBatchError_PersistsIssues() {
             service.onCohortSuccess(jobId, List.of("P1"), Optional.empty());
-            UUID batchId = service.getJob(jobId).orElseThrow().batches().keySet().iterator().next();
+            UUID batchId = service.getJob(jobId).orElseThrow().batchStates().keySet().iterator().next();
 
             service.onBatchError(jobId, batchId, List.of(new Issue(Severity.ERROR, "Fail", "Detail")), new RuntimeException("Error"));
 
             Job job = service.getJob(jobId).orElseThrow();
-            assertThat(job.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.FAILED);
+            assertThat(job.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.FAILED);
             assertThat(job.issues()).isNotEmpty();
         }
 
@@ -1793,11 +1777,11 @@ class JobPersistenceServiceTest {
             Job result = service.resumeJob(jobId);
 
             assertThat(result.status()).isEqualTo(JobStatus.RUNNING_PROCESS_BATCH);
-            assertThat(result.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
+            assertThat(result.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
 
             Job updated = service.getJob(jobId).orElseThrow();
             assertThat(updated.status()).isEqualTo(JobStatus.RUNNING_PROCESS_BATCH);
-            assertThat(updated.batches().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
+            assertThat(updated.batchStates().get(batchId).status()).isEqualTo(WorkUnitStatus.INIT);
         }
 
         @Test

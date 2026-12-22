@@ -1,13 +1,16 @@
 package de.medizininformatikinitiative.torch.service;
 
+import ca.uhn.fhir.context.FhirContext;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opencsv.exceptions.CsvValidationException;
 import de.medizininformatikinitiative.torch.diagnostics.BatchDiagnostics;
+import de.medizininformatikinitiative.torch.diagnostics.ConsentAudit;
 import de.medizininformatikinitiative.torch.diagnostics.DiagnosticsStore;
 import de.medizininformatikinitiative.torch.diagnostics.JobDiagnosticSummary;
 import de.medizininformatikinitiative.torch.diagnostics.PipelineStage;
 import de.medizininformatikinitiative.torch.exceptions.JobNotFoundException;
+import de.medizininformatikinitiative.torch.exceptions.StateConflictException;
 import de.medizininformatikinitiative.torch.exceptions.VersionConflictException;
 import de.medizininformatikinitiative.torch.jobhandling.BatchState;
 import de.medizininformatikinitiative.torch.jobhandling.FileIo;
@@ -16,31 +19,36 @@ import de.medizininformatikinitiative.torch.jobhandling.JobParameters;
 import de.medizininformatikinitiative.torch.jobhandling.JobPriority;
 import de.medizininformatikinitiative.torch.jobhandling.JobStatus;
 import de.medizininformatikinitiative.torch.jobhandling.failure.Issue;
+import de.medizininformatikinitiative.torch.jobhandling.failure.RetryabilityUtil;
 import de.medizininformatikinitiative.torch.jobhandling.failure.Severity;
 import de.medizininformatikinitiative.torch.jobhandling.result.BatchResult;
 import de.medizininformatikinitiative.torch.jobhandling.result.CoreResult;
-import de.medizininformatikinitiative.torch.jobhandling.workunit.WorkUnit;
 import de.medizininformatikinitiative.torch.jobhandling.workunit.WorkUnitState;
 import de.medizininformatikinitiative.torch.jobhandling.workunit.WorkUnitStatus;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedCrtdl;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
+import de.medizininformatikinitiative.torch.model.extraction.ExtractionPatientBatch;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionResourceBundle;
 import de.medizininformatikinitiative.torch.model.extraction.ResourceExtractionInfo;
 import de.medizininformatikinitiative.torch.model.management.PatientBatch;
+import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
+import de.medizininformatikinitiative.torch.util.ResultFileManager;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.MultiGauge;
 import io.micrometer.core.instrument.Tags;
 import jakarta.annotation.PostConstruct;
+import org.hl7.fhir.r4.model.Bundle;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.Reader;
 import java.io.Writer;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -58,6 +66,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static de.medizininformatikinitiative.torch.jobhandling.failure.Issue.merge;
 import static java.util.Objects.requireNonNull;
 
 @Service
@@ -77,6 +86,8 @@ public class JobPersistenceService {
 
     private final DiagnosticsStore diagnosticsStore;
     private final MultiGauge jobDurationGauge;
+    private final ResultFileManager resultFileManager;
+    private final FhirContext fhirContext;
 
     public JobPersistenceService(
             FileIo io,
@@ -84,7 +95,9 @@ public class JobPersistenceService {
             @Value("${torch.results.dir}") String dir,
             @Value("${torch.batchsize}") int batchSize,
             DiagnosticsStore diagnosticsStore,
-            MeterRegistry meterRegistry
+            MeterRegistry meterRegistry,
+            ResultFileManager resultFileManager,
+            FhirContext fhirContext
     ) {
         this.io = requireNonNull(io);
         this.mapper = requireNonNull(mapper);
@@ -92,6 +105,8 @@ public class JobPersistenceService {
         this.baseDir = Paths.get(dir).toAbsolutePath();
         this.batchSize = batchSize;
         this.jobDurationGauge = MultiGauge.builder("jobs.completed.durations").register(meterRegistry);
+        this.resultFileManager = resultFileManager;
+        this.fhirContext = fhirContext;
         initStatusGauges(meterRegistry);
     }
 
@@ -122,7 +137,7 @@ public class JobPersistenceService {
 
             Job reconciled = loaded.status().isFinal()
                     ? loaded
-                    : loaded.rollback();
+                    : rollbackJob(loaded);
 
             try {
                 saveJob(reconciled);
@@ -216,7 +231,7 @@ public class JobPersistenceService {
      */
     public void deleteJob(UUID jobId) throws JobNotFoundException {
         Job deleted = updateJobAndReturn(jobId, job -> {
-            Job d = job.delete();
+            Job d = deleteJob(job);
             return new JobAndResult<>(d, d);
         });
         if (deleted == null) throw new JobNotFoundException(jobId);
@@ -262,7 +277,7 @@ public class JobPersistenceService {
      */
     public Job pauseJob(UUID jobId) throws JobNotFoundException {
         Job result = updateJobAndReturn(jobId, job -> {
-            Job r = job.pause();
+            Job r = pauseJob(job);
             return new JobAndResult<>(r, r);
         });
         if (result == null) throw new JobNotFoundException(jobId);
@@ -280,7 +295,7 @@ public class JobPersistenceService {
      */
     public Job cancelJob(UUID jobId) throws JobNotFoundException {
         Job result = updateJobAndReturn(jobId, job -> {
-            Job r = job.cancel();
+            Job r = cancelJob(job);
             return new JobAndResult<>(r, r);
         });
         if (result == null) throw new JobNotFoundException(jobId);
@@ -298,11 +313,55 @@ public class JobPersistenceService {
      */
     public Job resumeJob(UUID jobId) throws JobNotFoundException {
         Job result = updateJobAndReturn(jobId, job -> {
-            Job r = job.resume();
+            Job r = resumeJob(job);
             return new JobAndResult<>(r, r);
         });
         if (result == null) throw new JobNotFoundException(jobId);
         return result;
+    }
+
+    /**
+     * Resumes a frozen job.
+     * <p>
+     * If the status is {@link JobStatus#PAUSED}, the next runnable status is inferred from the
+     * current substates. If the status is {@link JobStatus#TEMP_FAILED}, this delegates to
+     * {@link #rollbackJob(Job job)}.
+     * <p>
+     * Otherwise, this is a no-op.
+     *
+     * @return a resumed job if the current status supports resuming, otherwise {@code this}
+     * @throws StateConflictException on final states
+     */
+    public Job resumeJob(Job job) {
+        return switch (job.status()) {
+            case PAUSED -> job.withStatus(inferRunnableStatusFromSubstates(job));
+            case TEMP_FAILED -> rollbackJob(job);
+            case PENDING, RUNNING_GET_COHORT, RUNNING_PROCESS_BATCH, RUNNING_PROCESS_CORE -> job;
+            default -> throw new StateConflictException("Final state " + job.status().display() + " cannot be resumed");
+        };
+    }
+
+    /**
+     * Infers which runnable status the job should be in based purely on substates.
+     * Order: cohort -> batches -> core.
+     */
+    public JobStatus inferRunnableStatusFromSubstates(Job job) {
+        // any permanent failure => failed
+        if (job.cohortState().status().isTerminalFailure()) return JobStatus.FAILED;
+        if (job.coreState().status().isTerminalFailure()) return JobStatus.FAILED;
+        if (job.batchStates().values().stream().anyMatch(bs -> bs.status().isTerminalFailure())) return JobStatus.FAILED;
+
+        // cohort not done => PENDING
+        if (!job.cohortState().status().isDone()) return JobStatus.PENDING;
+
+        // batches not all done => process batches
+        boolean batchesRemain = job.batchStates().values().stream().anyMatch(bs -> !bs.status().isDone());
+        if (batchesRemain) return JobStatus.RUNNING_PROCESS_BATCH;
+
+        // core not done => process core
+        if (!job.coreState().status().isDone()) return JobStatus.RUNNING_PROCESS_CORE;
+
+        return JobStatus.COMPLETED;
     }
 
     /**
@@ -354,16 +413,16 @@ public class JobPersistenceService {
      *
      * @return optional work unit
      */
-    public Optional<WorkUnit> selectNextWorkUnit() {
+    /*public Optional<WorkUnit> selectNextWorkUnit() {
         return jobRegistry.values().stream()
                 .filter(job -> !job.status().isFinal())
                 .sorted(Comparator
                         .comparing(Job::priority).reversed()
                         .thenComparing(Job::startedAt, Comparator.reverseOrder()))
                 .flatMap(job -> selectNextInternal(job.id()).stream())
-                .findFirst();
+                .findFirst(); // TODO filter empty -> if high priority job has now WU, get WU of lower priority job
     }
-
+*/
     /**
      * Attempts to claim a batch by transitioning INIT -> IN_PROGRESS.
      *
@@ -373,7 +432,7 @@ public class JobPersistenceService {
      */
     public boolean tryStartBatch(UUID jobId, UUID batchId) {
         return Boolean.TRUE.equals(updateJobAndReturn(jobId, job -> {
-            BatchState bs = job.batches().get(batchId);
+            BatchState bs = job.batchStates().get(batchId);
             if (bs == null) {
                 throw new IllegalStateException("Missing batch " + batchId);
             }
@@ -415,20 +474,82 @@ public class JobPersistenceService {
      * @param jobId owning job id
      * @throws IOException if persistence fails
      */
-    public void saveBatch(PatientBatch batch, UUID jobId) throws IOException {
-        ensureDirectoryStructure(jobId);
+    public void persistCohortIds(List<String> patientIds, UUID batchId, UUID jobId) {
+        try {
+            ensureDirectoryStructure(jobId);
 
-        Path file = batchDir(jobId).resolve(batch.batchId() + ".ndjson");
-        Path tmp = file.resolveSibling(batch.batchId() + ".tmp");
+            Path file = batchDir(jobId).resolve(batchId + ".ndjson");
+            Path tmp = file.resolveSibling(batchId + ".tmp");
 
-        try (BufferedWriter writer = io.newBufferedWriter(tmp)) {
-            for (String id : batch.ids()) {
-                writer.write(id);
-                writer.newLine();
+            try (BufferedWriter writer = io.newBufferedWriter(tmp)) {
+                for (String id : patientIds) {
+                    writer.write(id);
+                    writer.newLine();
+                }
             }
-        }
 
-        io.atomicMove(tmp, file);
+            io.atomicMove(tmp, file);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Persists a batch's consent audit trail as NDJSON, if not empty.
+     * <p>
+     * Called for both finished and skipped batches, so consent decisions stay traceable even
+     * when a batch has no consenting patients.
+     *
+     * @param jobID        owning job id (directory key)
+     * @param batchId      batch id (also used as filename key)
+     * @param consentAudit collected consent audit entries for the batch
+     * @return completion signal; emits error if writing fails
+     */
+    public Mono<Void> writeConsentAudit(String jobID, UUID batchId, ConsentAudit consentAudit) {
+        return Mono.defer(() -> {
+            try {
+                resultFileManager.saveConsentBatchToNDJSON(jobID, batchId, consentAudit);
+                return Mono.empty();
+            } catch (IOException e) {
+                return Mono.error(e);
+            }
+        });
+    }
+
+    /**
+     * Persists the core bundle as NDJSON.
+     *
+     * @param jobID  owning job id (directory key)
+     * @param bundle extracted and transformed core bundle
+     * @return completion signal; emits error if writing fails
+     */
+    public Mono<Void> writeBundle(String jobID, ExtractionResourceBundle bundle) {
+        return Mono.defer(() -> {
+            try {
+                resultFileManager.saveCoreBundleToNDJSON(jobID, bundle);
+                return Mono.empty();
+            } catch (IOException e) {
+                return Mono.error(e);
+            }
+        });
+    }
+
+    /**
+     * Persists a single batch as NDJSON.
+     *
+     * @param jobID owning job id (directory key)
+     * @param batch extracted batch content
+     * @return completion signal; emits error if writing fails
+     */
+    private Mono<Void> writeBatch(String jobID, ExtractionPatientBatch batch) {
+        return Mono.defer(() -> {
+            try {
+                resultFileManager.saveBatchToNDJSON(jobID, batch);
+                return Mono.empty();
+            } catch (IOException e) {
+                return Mono.error(e);
+            }
+        });
     }
 
     /**
@@ -447,7 +568,7 @@ public class JobPersistenceService {
         updateJobAndReturn(jobId, job -> {
             Map<UUID, BatchState> stateMap = new HashMap<>();
             for (PatientBatch b : batches) {
-                saveBatch(b, jobId);
+                //persistCohortIds(b, jobId);
                 stateMap.put(b.batchId(), new BatchState(b.batchId(), WorkUnitState.initNow()));
             }
 
@@ -457,8 +578,39 @@ public class JobPersistenceService {
                 diagnosticsStore.writeDiagnostics(diagnostics, jobDir(jobId), "cohort");
             }
 
-            return new JobAndResult<>(job.onCohortSuccess(stateMap, ids.size()), null);
+            if (job.status() != JobStatus.RUNNING_GET_COHORT) {
+                return new JobAndResult<>(job, null);
+            }
+            Job updated = job.initBatches(stateMap, ids.size());
+
+            if (ids.isEmpty()) {
+                updated = updated.withStatus(JobStatus.RUNNING_PROCESS_CORE)
+                        .withIssuesAdded(List.of(new Issue(
+                                Severity.WARNING,
+                                "Empty cohort",
+                                "Cohort size = 0. Skipping patient batches and continuing with core processing."
+                        )));
+            } else {
+                updated = updated.withStatus(JobStatus.RUNNING_PROCESS_BATCH);
+            }
+
+            return new JobAndResult<>(updated, null);
         });
+    }
+
+    public void persistCohortTimeMeasurement(Optional<Long> queryDurationNanos, UUID jobId)  {
+        queryDurationNanos.ifPresent(duration -> {
+            BatchDiagnostics diagnostics = BatchDiagnostics.empty();
+            diagnostics.batchDetails().nanosElapsed().put(PipelineStage.COHORT_QUERY, duration);
+            // TODO create issue to not do this with the diagnostics store/ at least not this way
+            try {
+                diagnosticsStore.writeDiagnostics(diagnostics, jobDir(jobId), "cohort");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        });
+
+
     }
 
     /**
@@ -469,7 +621,46 @@ public class JobPersistenceService {
      * @param e      cause
      */
     public void onCohortError(UUID jobId, List<Issue> issues, Exception e) {
-        updateJobAndReturn(jobId, job -> new JobAndResult<>(job.onCohortError(e, issues), null));
+        updateJobAndReturn(jobId, job -> {
+            if (job.status() != JobStatus.RUNNING_GET_COHORT) {
+                return new JobAndResult<>(job, null);
+            }
+            boolean retryable = RetryabilityUtil.isRetryable(e);
+            WorkUnitState out = job.cohortState().onFailure(retryable);
+            Job updated = job.withCohortState(out)
+                    .withIssuesAdded(merge(issues, List.of(Issue.fromException(
+                            retryable ? Severity.WARNING : Severity.ERROR,
+                            "Cohort query failed: " + e.getMessage(),
+                            e
+                    ))));
+            if (retryable)
+                updated = updated.withStatus(JobStatus.TEMP_FAILED);
+            else
+                updated = updated.withStatus(JobStatus.FAILED);
+
+
+            return new JobAndResult<>(updated, null);
+        });
+    }
+
+    public void persistBatchResult(BatchResult result) throws IOException {
+        UUID jobId = result.jobId();
+        if (result.resultCoreBundle().isPresent()) {
+            saveCoreBatch(jobId, result.batchState().batchId(), result.resultCoreBundle().get());
+        }
+
+        writeBatch(jobId.toString(), result.patientBatch())
+                .then(writeConsentAudit(jobId.toString(), result.batchId(), result.consentAudit()))
+                .block();
+
+        result.batchDiagnostics().ifPresent(diag -> {
+            try {
+                diagnosticsStore.writeDiagnostics(diag, jobDir(jobId), result.batchId().toString());
+            } catch (IOException e) {
+                logger.warn("Failed to save batch diagnostics for batch {}: {}",
+                        result.batchId(), e.getMessage(), e);
+            }
+        });
     }
 
 
@@ -495,10 +686,19 @@ public class JobPersistenceService {
                 }
             });
 
-            return new JobAndResult<>(
-                    job.onBatchProcessingSuccess(result),
-                    null
-            );
+
+            if (job.status() != JobStatus.RUNNING_PROCESS_BATCH && !job.isPausedWithBatchInFlight(result.batchId())) {
+                return new JobAndResult<>(job, null);
+            }
+            Job updated = job.withBatchState(result.batchState())
+                    .withIssuesAdded(result.issues());
+
+            if (job.allBatchesDone(updated.batchStates())) {
+                Job withCore = updated.withCoreState(WorkUnitState.initNow());
+                updated =  job.status() == JobStatus.PAUSED ? withCore : withCore.withStatus(JobStatus.RUNNING_PROCESS_CORE);
+            }
+
+            return new JobAndResult<>(updated, null);
         });
     }
 
@@ -511,7 +711,52 @@ public class JobPersistenceService {
      * @param e       cause
      */
     public void onBatchError(UUID jobId, UUID batchId, List<Issue> issues, Throwable e) {
-        updateJobAndReturn(jobId, job -> new JobAndResult<>(job.onBatchError(batchId, e, issues), null));
+        updateJobAndReturn(jobId, job -> {
+            if (job.status() != JobStatus.RUNNING_PROCESS_BATCH && !job.isPausedWithBatchInFlight(batchId)) {
+                return new JobAndResult<>(job, null);
+            }
+            boolean retryable = RetryabilityUtil.isRetryable(e);
+            Job updated = job.withIssuesAdded(merge(issues, List.of(Issue.fromException(
+                    retryable ? Severity.WARNING : Severity.ERROR,
+                    "Batch " + batchId + " failed: " + e.getMessage(),
+                    e
+            ))));
+
+            BatchState bs = updated.batchStates().get(batchId);
+            if (bs == null) {
+                Issue issue = Issue.fromException(
+                        Severity.ERROR,
+                        "Missing batch " + batchId + " in job " +job.id(),
+                        e
+                );
+                updated = updated.withIssuesAdded(List.of(issue))
+                        .withStatus(JobStatus.FAILED);
+                new JobAndResult<>(updated, null);
+            }
+
+            BatchState out = bs.onFailure(retryable);
+
+            Job withBatch = updated.withBatchState(out);
+            if (!retryable) {
+                updated = withBatch.withStatus(JobStatus.FAILED);
+            } else {
+                updated = withBatch.withStatus(JobStatus.TEMP_FAILED);
+            }
+
+            return new JobAndResult<>(updated, null);
+        });
+    }
+
+    public void persistCoreResult(CoreResult result) {
+        // TODO also persist core bundle? (remove from ExtractDataService?)
+        result.diagnostics().ifPresent(diag -> {
+            try {
+                diagnosticsStore.writeDiagnostics(diag, jobDir(result.jobId()), "core");
+            } catch (IOException e) {
+                logger.warn("Failed to save core diagnostics for job {}: {}",
+                        result.jobId(), e.getMessage(), e);
+            }
+        });
     }
 
     /**
@@ -530,7 +775,16 @@ public class JobPersistenceService {
                 }
             });
 
-            Job updated = job.onCoreSuccess(result);
+            Job updated;
+            if (job.status() != JobStatus.RUNNING_PROCESS_CORE && !job.isPausedWithCoreInFlight()) {
+                updated = job;
+            } else {
+                updated = job.withStatus(JobStatus.COMPLETED)
+                        .withIssuesAdded(result.issues())
+                        .withCoreState(job.coreState().finishNow(result.status()));
+            }
+
+
             if (updated.status() == JobStatus.COMPLETED) {
                 try {
                     JobDiagnosticSummary summary = buildAndSaveDiagnosticsSummary(result.jobId());
@@ -556,7 +810,33 @@ public class JobPersistenceService {
      * @param e      cause
      */
     public void onCoreError(UUID jobId, List<Issue> issues, Throwable e) {
-        updateJobAndReturn(jobId, job -> new JobAndResult<>(job.onCoreError(e, issues), null));
+        updateJobAndReturn(jobId, job -> {
+            if (job.status() != JobStatus.RUNNING_PROCESS_CORE && !job.isPausedWithCoreInFlight()) {
+                return new JobAndResult<>(job, null);
+            }
+            boolean retryable = RetryabilityUtil.isRetryable(e);
+
+            WorkUnitState out = job.coreState().onFailure(retryable);
+
+            List<Issue> mergedIssues = merge(
+                    issues,
+                    List.of(Issue.fromException(
+                            retryable ? Severity.WARNING : Severity.ERROR,
+                            "CoreState failed: " + e.getMessage(),
+                            e
+                    ))
+            );
+
+            Job updated = job.withCoreState(out).withIssuesAdded(mergedIssues);
+
+            if (!retryable) {
+                updated = updated.withStatus(JobStatus.FAILED);
+            } else {
+                updated = updated.withStatus(JobStatus.TEMP_FAILED);
+            }
+
+            return new JobAndResult<>(updated, null);
+        });
     }
 
     /**
@@ -618,8 +898,26 @@ public class JobPersistenceService {
         try (Writer writer = io.newBufferedWriter(tmp)) {
             mapper.writeValue(writer, cb.extractionInfoMap());
         }
+        logger.debug("Writing core bundle for job {} to {}", jobId, file);
+
+        /*try (Writer writer = io.newBufferedWriter(tmp)) {
+            cb.writeToFhirBundle(fhirContext, writer, jobId.toString());
+        };*/
 
         io.atomicMove(tmp, file);
+    }
+
+    public ExtractionResourceBundle loadCoreBatch(UUID jobId, UUID batchId) throws IOException {
+        Path file = coreBatchDir(jobId).resolve(batchId + ".json");
+        ConcurrentHashMap<ExtractionId, ResourceExtractionInfo> infoMap;
+        try (Reader reader = io.newBufferedReader(file)) {
+            infoMap =
+                    mapper.readValue(reader, new TypeReference<>() {
+                    });
+        }
+
+        return new ExtractionResourceBundle(infoMap, new ConcurrentHashMap<>());
+
     }
 
     // -------------------------------------------------------------------------
@@ -697,7 +995,8 @@ public class JobPersistenceService {
     }
 
 
-    private Job saveJob(Job job) throws IOException {
+    public Job saveJob(Job job) throws IOException {
+        ensureDirectoryStructure(job.id());
         UUID jobId = job.id();
         Path jobFile = jobDir(jobId).resolve(JOB_FILE_NAME);
         Path jobTmpFile = jobFile.resolveSibling(JOB_FILE_NAME + ".tmp");
@@ -736,16 +1035,165 @@ public class JobPersistenceService {
     // Persistence internals
     // -------------------------------------------------------------------------
 
-    Optional<WorkUnit> selectNextInternal(UUID jobId) {
-        return Optional.ofNullable(updateJobAndReturn(jobId, job -> {
-            Optional<WorkUnit> maybeWU = job.selectNextWorkUnit();
-            if (maybeWU.isEmpty()) {
-                return new JobAndResult<>(job, null);
+
+
+
+
+    /**
+     * Rolls back unstable work after restart (or before retry).
+     *
+     * <p>Rules:
+     * <ul>
+     *   <li>If job is in {@link JobStatus#RUNNING_GET_COHORT}, it is rolled back to {@link JobStatus#PENDING}
+     *       so {@link #selectNextWorkUnit()} re-emits the cohort work unit deterministically.</li>
+     *   <li>Any unit substate left in {@link WorkUnitStatus#IN_PROGRESS} is rerolled to {@code INIT}.</li>
+     * </ul>
+     *
+     * @return rolled-back job
+     */
+    public Job rollbackJob(Job job) {
+        if (job.status().isFinal()) return job;
+
+        // 0) stable terminal substates should win (as-is)
+        if (job.cohortState().status().isTerminalFailure()) return job.withStatus(JobStatus.FAILED);
+        if (job.coreState().status().isTerminalFailure()) return job.withStatus(JobStatus.FAILED);
+        if (job.batchStates().values().stream().anyMatch(bs -> bs.status().isTerminalFailure())) {
+            return job.withStatus(JobStatus.FAILED);
+        }
+
+        Job updated = job;
+
+        // 1) reroll only unstable substates:
+        //    - TEMP_FAILED => retry++ and INIT (or FAILED if exhausted)
+        //    - IN_PROGRESS (and other "unstable") => INIT (no retry++)
+        if (updated.cohortState().status() == WorkUnitStatus.TEMP_FAILED) {
+            updated = updated.withCohortState(updated.cohortState().rerollFromTempFailed());
+        } else if (updated.cohortState().status().shouldRerollToInit()) {
+            updated = updated.withCohortState(WorkUnitState.initNow());
+        }
+
+        if (updated.coreState().status() == WorkUnitStatus.TEMP_FAILED) {
+            updated = updated.withCoreState(updated.coreState().rerollFromTempFailed());
+        } else if (updated.coreState().status().shouldRerollToInit()) {
+            updated = updated.withCoreState(WorkUnitState.initNow());
+        }
+
+        for (BatchState bs : updated.batchStates().values()) {
+            if (bs.status() == WorkUnitStatus.TEMP_FAILED) {
+                // requires BatchState.rerollFromTempFailed() (see note below)
+                updated = updated.withBatchState(bs.rerollFromTempFailed());
+            } else if (bs.status().shouldRerollToInit()) {
+                updated = updated.withBatchState(bs.rerollToInit());
             }
-            WorkUnit wu = maybeWU.orElseThrow();
-            return new JobAndResult<>(wu.job(), wu);
-        }));
+        }
+
+        Optional<Job> failed = failIfRetriesExhaustedAfterReroll(updated);
+        if (failed.isPresent()) return failed.get();
+
+        // 2) cohort stage always rerolls to PENDING
+        if (updated.status() == JobStatus.RUNNING_GET_COHORT) {
+            return updated.withStatus(JobStatus.PENDING);
+        }
+
+        // 3) TEMP_FAILED resumes into inferred stage (including COMPLETED/FAILED)
+        if (updated.status() == JobStatus.TEMP_FAILED) {
+            JobStatus inferred = inferRunnableStatusFromSubstates(updated);
+            return updated.withStatus(inferred);
+        }
+
+        // 4) otherwise keep stage (but substates may now allow reselection)
+        return updated;
     }
+
+    /**
+     * Fails the job if any work unit transitioned to a terminal failure state
+     * as a result of a reroll (i.e. retry exhaustion).
+     *
+     * <p>This method is intended to be called <em>after</em> rerolling
+     * {@link WorkUnitStatus#TEMP_FAILED} units via
+     * {@link WorkUnitState#rerollFromTempFailed()}.</p>
+     *
+     * <p>If at least one substate (cohort, core, or batch) is now in a terminal
+     * failure state, the job is escalated to {@link JobStatus#FAILED} and an
+     * {@link Issue} is attached explaining that retries were exhausted.</p>
+     *
+     * <p>If no terminal failures are detected, the job is returned unchanged.</p>
+     *
+     * @param updated the job state after rerolling unstable substates
+     * @return an {@link Optional} containing a failed job if retries were exhausted,
+     * or {@link Optional#empty()} if the job may continue
+     */
+    public Optional<Job> failIfRetriesExhaustedAfterReroll(Job updated) {
+        List<String> exhausted = new ArrayList<>();
+
+        if (updated.cohortState().status().isTerminalFailure()) {
+            exhausted.add("cohort");
+        }
+        if (updated.coreState().status().isTerminalFailure()) {
+            exhausted.add("core");
+        }
+        for (BatchState bs : updated.batchStates().values()) {
+            if (bs.status().isTerminalFailure()) {
+                exhausted.add("batch " + bs.batchId());
+            }
+        }
+
+        if (exhausted.isEmpty()) {
+            return Optional.empty();
+        }
+
+        Issue issue = Issue.fromException(
+                Severity.ERROR,
+                "Retries exhausted after reroll: " + String.join(", ", exhausted),
+                null
+        );
+
+        return Optional.of(
+                updated.withIssuesAdded(List.of(issue))
+                        .withStatus(JobStatus.FAILED)
+        );
+    }
+
+    /**
+     * @return a paused job, or {@code this} if the job is already in a final state
+     * @throws StateConflictException on final states
+     */
+    public Job pauseJob(Job job) {
+        if (job.status() == JobStatus.PAUSED) {
+            return job;
+        }
+        if (job.status().isFinal()) {
+            throw new StateConflictException("Final state " + job.status().display() + " cannot be paused");
+        }
+        return job.withStatus(JobStatus.PAUSED);
+    }
+
+    /**
+     * @return a cancelled job, or {@code this} if the job is already in a final state
+     * @throws StateConflictException on final states
+     */
+    public Job cancelJob(Job job) {
+        if (job.status() == JobStatus.CANCELLED) {
+            return job;
+        }
+        if (job.status().isFinal()) {
+            throw new StateConflictException("Final state " + job.status().display() + " cannot be cancelled");
+        }
+        return job.withStatus(JobStatus.CANCELLED);
+    }
+
+    /**
+     * Marks this job as deleted.
+     *
+     * <p>The actual directory removal is handled asynchronously by a GC process.</p>
+     *
+     * @return a deleted job
+     */
+    public Job deleteJob(Job job) {
+        return job.withStatus(JobStatus.DELETED);
+    }
+
+
 
     private Path jobDir(UUID jobId) {
         return baseDir.resolve(jobId.toString());
@@ -761,7 +1209,7 @@ public class JobPersistenceService {
         }
     }
 
-    private List<Job> loadAllJobs() throws IOException {
+    public List<Job> loadAllJobs() throws IOException {
         if (!io.exists(baseDir)) {
             return List.of();
         }

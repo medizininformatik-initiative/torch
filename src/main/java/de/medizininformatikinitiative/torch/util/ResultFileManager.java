@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 
 import static java.util.Objects.requireNonNull;
 
+// TODO move into PersistenceService?
 /**
  * Manages persistence of extraction results as NDJSON files.
  * <p>

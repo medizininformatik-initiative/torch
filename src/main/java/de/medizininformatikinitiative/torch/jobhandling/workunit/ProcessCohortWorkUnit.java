@@ -4,6 +4,9 @@ import de.medizininformatikinitiative.torch.exceptions.JobNotFoundException;
 import de.medizininformatikinitiative.torch.jobhandling.Job;
 import de.medizininformatikinitiative.torch.jobhandling.JobExecutionContext;
 import de.medizininformatikinitiative.torch.jobhandling.failure.RetryabilityUtil;
+import de.medizininformatikinitiative.torch.jobhandling.result.CohortResult;
+import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedCrtdl;
+import de.medizininformatikinitiative.torch.service.CohortQueryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -13,7 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-public record ProcessCohortWorkUnit(Job job) implements WorkUnit {
+//public record ProcessCohortWorkUnit(Job job) implements WorkUnit<CohortResult> {
+public record ProcessCohortWorkUnit(List<String> jobParameterPatients, CohortQueryService queryService, AnnotatedCrtdl crtdl) implements WorkUnit<CohortResult> {
     private static final Logger logger = LoggerFactory.getLogger(ProcessCohortWorkUnit.class);
 
     /**
@@ -24,7 +28,7 @@ public record ProcessCohortWorkUnit(Job job) implements WorkUnit {
      *
      * @param ctx for the execution
      */
-    @Override
+    /*@Override
     public Mono<Void> execute(JobExecutionContext ctx) {
         logger.debug("Starting Job creation");
 
@@ -64,11 +68,22 @@ public record ProcessCohortWorkUnit(Job job) implements WorkUnit {
                             })
                             .then();
                 });
+    }*/
+
+    @Override
+    public Mono<CohortResult> execute() {
+        Mono<Map.Entry<List<String>, Optional<Long>>> patientIdsMono =
+                jobParameterPatients.isEmpty()
+                        ? measureCohortQuery()
+                        : Mono.just(Map.entry(jobParameterPatients, Optional.empty()));
+        return patientIdsMono
+                .map(e -> new CohortResult(e.getKey(), e.getValue()))
+                .switchIfEmpty(Mono.just(new CohortResult(List.of(), Optional.empty())));
     }
 
-    private Mono<Map.Entry<List<String>, Optional<Long>>> measureCohortQuery(JobExecutionContext ctx) {
+    private Mono<Map.Entry<List<String>, Optional<Long>>> measureCohortQuery() {
         long start = System.nanoTime();
-        return ctx.cohortQueryService().runCohortQuery(job.parameters().crtdl())
+        return queryService.runCohortQuery(crtdl)
                 .map(ids -> Map.entry(ids, Optional.of(System.nanoTime() - start)));
     }
 }

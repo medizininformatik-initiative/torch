@@ -165,20 +165,21 @@ public class ExtractDataService {
 
         return batchWithConsent
                 .flatMap(bwc -> processBatchAfterConsent(bwc, jobId, groupsToProcess, batchState))
-                .switchIfEmpty(writeConsentAudit(jobId.toString(), batch.batchId(), batch.diagnostics().consentAudit())
+                .switchIfEmpty(Mono.fromSupplier(() ->
+                        new BatchResult(
+                                jobId,
+                                batch.batchId(),
+                                batchState.skip(),
+                                Optional.empty(),
+                                Optional.of(batch.diagnostics()),
+                                List.of(Issue.simple(
+                                        Severity.WARNING,
+                                        "Batch " + selection.batchState().batchId() + " skipped because of no consenting patients"
+                                )),
+                                ExtractionPatientBatch.of(PatientBatchWithConsent.fromList(List.of())),
+                                batch.diagnostics().consentAudit()
+                        )))
                         .subscribeOn(Schedulers.boundedElastic())
-                        .then(Mono.fromSupplier(() ->
-                            new BatchResult(
-                                    jobId,
-                                    batch.batchId(),
-                                    batchState.skip(),
-                                    Optional.empty(),
-                                    Optional.of(batch.diagnostics()),
-                                    List.of(Issue.simple(
-                                            Severity.WARNING,
-                                            "Batch " + selection.batchState().batchId() + " skipped because of no consenting patients"
-                                    ))
-                            ))))
                 .doFinally(signal -> batchProgressRegistry.clear(batch.batchId()));
     }
 
@@ -266,12 +267,6 @@ public class ExtractDataService {
                     return transformed;
                 })
                 .doOnNext(__ -> logger.debug("Batch finished extraction {}", batchId))
-                .flatMap(extractedBatch ->
-                        writeBatch(jobId.toString(), extractedBatch)
-                                .then(writeConsentAudit(jobId.toString(), batchId, batch.diagnostics().consentAudit()))
-                                .subscribeOn(Schedulers.boundedElastic())
-                                .thenReturn(extractedBatch)
-                )
                 .map(extractedBatch -> {
                     WorkUnitStatus status = extractedBatch.isEmpty() ? WorkUnitStatus.SKIPPED : WorkUnitStatus.FINISHED;
 
@@ -281,7 +276,9 @@ public class ExtractDataService {
                             batchState.finishNow(status),
                             Optional.of(batchToCoreWriter.toCoreBundle(extractedBatch)),
                             Optional.of(batch.diagnostics().setFinalPatientCount(extractedBatch.getNumPatients())),
-                            List.of()
+                            List.of(),
+                            extractedBatch,
+                            batch.diagnostics().consentAudit()
                     );
                 });
     }
@@ -294,8 +291,7 @@ public class ExtractDataService {
      * @return mono emitting the {@link CoreResult} (skipped if empty, finished otherwise),
      * or error on failure
      */
-    public Mono<CoreResult> processCore(Job job, ExtractionResourceBundle preComputedCoreBundle) {
-        AnnotatedCrtdl crtdl = job.parameters().crtdl();
+    public Mono<CoreResult> processCore(UUID jobId, AnnotatedCrtdl crtdl, ExtractionResourceBundle preComputedCoreBundle) {
         GroupsToProcess groupsToProcess = processedGroupFactory.create(crtdl);
 
         BatchDiagnostics diagnostics = BatchDiagnostics.empty();
@@ -340,75 +336,22 @@ public class ExtractDataService {
                                     batchCopierRedacter.transformBundle(cb, groupsToProcess.allGroups(), diagnostics.batchExclusions()));
                     recordResourceInclusions(diagnostics, transformed.resourceInclusionCounts());
 
-                    if (transformed.isEmpty()) {
-                        return Mono.just(new CoreResult(job.id(), List.of(), WorkUnitStatus.SKIPPED,
-                                Optional.of(diagnostics)));
+                    /*if (transformed.isEmpty()) {
+                        return Mono.just(new CoreResult(jobId, List.of(), WorkUnitStatus.SKIPPED,
+                                Optional.of(diagnostics), ExtractionResourceBundle.of(new ResourceBundle())));
                     }
 
-                    return writeBundle(job.id().toString(), transformed)
-                            .thenReturn(new CoreResult(job.id(), List.of(), WorkUnitStatus.FINISHED,
-                                    Optional.of(diagnostics)));
+                    return writeBundle(jobId.toString(), transformed)
+                            .thenReturn(new CoreResult(jobId, List.of(), WorkUnitStatus.FINISHED,
+                                    Optional.of(diagnostics)));*/
+                    return Mono.just(new CoreResult(jobId, List.of(), WorkUnitStatus.FINISHED, Optional.of(diagnostics), transformed));
                 })
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
-    /**
-     * Persists a single batch as NDJSON.
-     *
-     * @param jobID owning job id (directory key)
-     * @param batch extracted batch content
-     * @return completion signal; emits error if writing fails
-     */
-    Mono<Void> writeBatch(String jobID, ExtractionPatientBatch batch) {
-        return Mono.defer(() -> {
-            try {
-                resultFileManager.saveBatchToNDJSON(jobID, batch);
-                return Mono.empty();
-            } catch (IOException e) {
-                return Mono.error(e);
-            }
-        });
-    }
 
-    /**
-     * Persists a batch's consent audit trail as NDJSON, if not empty.
-     * <p>
-     * Called for both finished and skipped batches, so consent decisions stay traceable even
-     * when a batch has no consenting patients.
-     *
-     * @param jobID        owning job id (directory key)
-     * @param batchId      batch id (also used as filename key)
-     * @param consentAudit collected consent audit entries for the batch
-     * @return completion signal; emits error if writing fails
-     */
-    Mono<Void> writeConsentAudit(String jobID, UUID batchId, ConsentAudit consentAudit) {
-        return Mono.defer(() -> {
-            try {
-                resultFileManager.saveConsentBatchToNDJSON(jobID, batchId, consentAudit);
-                return Mono.empty();
-            } catch (IOException e) {
-                return Mono.error(e);
-            }
-        });
-    }
 
-    /**
-     * Persists the core bundle as NDJSON.
-     *
-     * @param jobID  owning job id (directory key)
-     * @param bundle extracted and transformed core bundle
-     * @return completion signal; emits error if writing fails
-     */
-    Mono<Void> writeBundle(String jobID, ExtractionResourceBundle bundle) {
-        return Mono.defer(() -> {
-            try {
-                resultFileManager.saveCoreBundleToNDJSON(jobID, bundle);
-                return Mono.empty();
-            } catch (IOException e) {
-                return Mono.error(e);
-            }
-        });
-    }
+
 
     private PatientBatchWithConsent filterPostCascadeMustHaveViolations(
             PatientBatchWithConsent batch,

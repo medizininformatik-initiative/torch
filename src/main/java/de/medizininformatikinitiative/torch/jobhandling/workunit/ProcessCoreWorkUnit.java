@@ -4,6 +4,9 @@ import de.medizininformatikinitiative.torch.exceptions.JobNotFoundException;
 import de.medizininformatikinitiative.torch.jobhandling.Job;
 import de.medizininformatikinitiative.torch.jobhandling.JobExecutionContext;
 import de.medizininformatikinitiative.torch.jobhandling.failure.RetryabilityUtil;
+import de.medizininformatikinitiative.torch.jobhandling.result.CoreResult;
+import de.medizininformatikinitiative.torch.model.extraction.ExtractionResourceBundle;
+import de.medizininformatikinitiative.torch.service.ExtractDataService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -11,7 +14,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
 
-public record ProcessCoreWorkUnit(Job job) implements WorkUnit {
+public record ProcessCoreWorkUnit(Job job, ExtractDataService extractDataService, ExtractionResourceBundle coreBundle) implements WorkUnit<CoreResult> {
     private static final Logger logger = LoggerFactory.getLogger(ProcessCoreWorkUnit.class);
 
     /**
@@ -24,7 +27,7 @@ public record ProcessCoreWorkUnit(Job job) implements WorkUnit {
      * @param ctx execution context providing persistence and extraction services
      * @return a {@code Mono} that completes when core processing finishes or is skipped
      */
-    @Override
+    /*@Override
     public Mono<Void> execute(JobExecutionContext ctx) {
         return Mono.fromCallable(() -> ctx.persistence().loadCoreInfo(job.id()))
                 .subscribeOn(Schedulers.boundedElastic())
@@ -52,5 +55,10 @@ public record ProcessCoreWorkUnit(Job job) implements WorkUnit {
                             .onErrorResume(JobNotFoundException.class, e -> Mono.empty())
                             .then();
                 });
+    }*/
+
+    @Override
+    public Mono<CoreResult> execute() {
+        return extractDataService.processCore(job.id(), job.parameters().crtdl(), coreBundle);
     }
 }

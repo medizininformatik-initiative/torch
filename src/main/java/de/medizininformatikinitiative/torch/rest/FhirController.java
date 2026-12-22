@@ -10,6 +10,7 @@ import de.medizininformatikinitiative.torch.diagnostics.JobDiagnosticSummary;
 import de.medizininformatikinitiative.torch.exceptions.ConsentFormatException;
 import de.medizininformatikinitiative.torch.exceptions.ValidationException;
 import de.medizininformatikinitiative.torch.jobhandling.Job;
+import de.medizininformatikinitiative.torch.jobhandling.JobScheduler;
 import de.medizininformatikinitiative.torch.jobhandling.failure.Severity;
 import de.medizininformatikinitiative.torch.jobhandling.workunit.WorkUnitStatus;
 import de.medizininformatikinitiative.torch.management.OperationOutcomeCreator;
@@ -89,6 +90,7 @@ public class FhirController {
     private final FhirContext fhirContext;
     private final ExtractDataParametersParser extractDataParametersParser;
     private final JobPersistenceService persistence;
+    JobScheduler jobScheduler;
     private final String baseUrl;
     private final String fileServerName;
     private final CrtdlValidatorService validator;
@@ -98,7 +100,7 @@ public class FhirController {
     @Autowired
     public FhirController(FhirContext fhirContext, ExtractDataParametersParser parser, CrtdlValidatorService validator,
                           JobPersistenceService persistence, TorchProperties properties, ObjectMapper mapper,
-                          CohortQueryService cohortQueryService) {
+                          CohortQueryService cohortQueryService, JobScheduler jobScheduler) {
         this.fhirContext = requireNonNull(fhirContext);
         this.extractDataParametersParser = requireNonNull(parser);
         this.validator = requireNonNull(validator);
@@ -107,6 +109,7 @@ public class FhirController {
         this.mapper = mapper;
         this.cohortQueryService = requireNonNull(cohortQueryService);
         this.fileServerName = properties.output().file().server().url();
+        this.jobScheduler = jobScheduler;
     }
 
     @Bean
@@ -246,7 +249,7 @@ public class FhirController {
                     }
                     UUID jobId;
                     try {
-                        jobId = persistence.createJob(
+                        jobId = jobScheduler.createJob(
                                 annotated,
                                 parameters.patientIds(),
                                 parameters.consentDiagnostics(),
@@ -607,7 +610,7 @@ public class FhirController {
         root.put("requiresAccessToken", false);
 
         ArrayNode outputArr = mapper.createArrayNode();
-        job.batches().forEach((batchId, batchState) -> {
+        job.batchStates().forEach((batchId, batchState) -> {
             if (batchState.status() == WorkUnitStatus.FINISHED) {
                 outputArr.add(mapper.createObjectNode()
                         .put("url", fileServerName + "/" + job.id() + "/" + batchId + ".ndjson")

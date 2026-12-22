@@ -13,7 +13,7 @@ import de.medizininformatikinitiative.torch.model.management.PatientBatch;
 public record BatchSelection(Job job, PatientBatch batch) {
 
     public BatchState batchState() {
-        return job.batches().get(batch.batchId());
+        return job.batchStates().get(batch.batchId());
     }
 
 }

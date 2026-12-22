@@ -16,7 +16,6 @@ import de.medizininformatikinitiative.torch.jobhandling.Job;
 import de.medizininformatikinitiative.torch.jobhandling.JobParameters;
 import de.medizininformatikinitiative.torch.jobhandling.JobPriority;
 import de.medizininformatikinitiative.torch.jobhandling.JobStatus;
-import de.medizininformatikinitiative.torch.jobhandling.failure.Issue;
 import de.medizininformatikinitiative.torch.jobhandling.failure.Severity;
 import de.medizininformatikinitiative.torch.jobhandling.result.BatchSelection;
 import de.medizininformatikinitiative.torch.jobhandling.workunit.WorkUnitState;
@@ -38,7 +37,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -47,7 +45,6 @@ import reactor.test.StepVerifier;
 
 import java.io.IOException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -112,15 +109,13 @@ class ExtractDataServiceTest {
                 jobId,
                 status,
                 WorkUnitState.initNow(),
-                0,
-                Map.of(),
+                Map.of(), WorkUnitState.initNow(), 0,
                 now,
                 now,
                 Optional.empty(),
                 List.of(),
                 params,
                 JobPriority.NORMAL,
-                WorkUnitState.initNow(),
                 0L
         );
     }

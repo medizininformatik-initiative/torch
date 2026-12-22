@@ -53,11 +53,11 @@ public record TorchProperties(
         public record File(@Valid @NotNull(message = "Server configuration is required") Server server) {
             public record Server(@NotBlank(message = "Output server URL is required") String url) {
                 public Server {
-                    url = ConfigUtils.removeTrailingSlashes(url);
+                    /*url = ConfigUtils.removeTrailingSlashes(url);
                     if (!url.startsWith("http://") && !url.startsWith("https://")) {
                         throw new IllegalArgumentException(
                                 "torch.output.file.server.url must include a scheme (http:// or https://), got: " + url);
-                    }
+                    }*/
                 }
             }
         }

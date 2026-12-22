@@ -6,8 +6,11 @@ import de.medizininformatikinitiative.torch.jobhandling.JobExecutionContext;
 import de.medizininformatikinitiative.torch.jobhandling.failure.RetryabilityUtil;
 import de.medizininformatikinitiative.torch.jobhandling.result.BatchResult;
 import de.medizininformatikinitiative.torch.jobhandling.result.BatchSelection;
+import de.medizininformatikinitiative.torch.model.management.PatientBatch;
+import de.medizininformatikinitiative.torch.service.ExtractDataService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.core.parameters.P;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -15,26 +18,37 @@ import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 
-public record ProcessBatchWorkUnit(Job job, UUID batchId) implements WorkUnit {
+public record ProcessBatchWorkUnit(ExtractDataService extractDataService, BatchSelection batchSelection) implements WorkUnit<BatchResult> {
     private static final Logger logger = LoggerFactory.getLogger(ProcessBatchWorkUnit.class);
 
-    @Override
+   /* @Override
     public Mono<Void> execute(JobExecutionContext ctx) {
         return tryClaim(ctx)
                 .flatMap(claimed -> claimed ? runClaimed(ctx) : Mono.empty());
+    }*/
+
+    @Override
+    public Mono<BatchResult> execute() {
+        //return extractDataService.processBatch(batchSelection);
+        var result = extractDataService.processBatch(batchSelection).onErrorResume(e -> {
+            logger.error(e.getMessage());
+            return Mono.empty();
+        }).block();
+        logger.debug("Returning batch result: {}", result);
+        return Mono.just(result);
     }
 
     /**
      * Claims the batch by transitioning INIT -> IN_PROGRESS.
      */
-    private Mono<Boolean> tryClaim(JobExecutionContext ctx) {
+   /* private Mono<Boolean> tryClaim(JobExecutionContext ctx) {
         return Mono.fromCallable(() -> ctx.persistence().tryStartBatch(job.id(), batchId))
                 .subscribeOn(Schedulers.boundedElastic())
                 .onErrorResume(JobNotFoundException.class, e -> Mono.just(false))
                 .map(Boolean.TRUE::equals);
-    }
+    }*/
 
-    private Mono<Void> runClaimed(JobExecutionContext ctx) {
+    /*private Mono<Void> runClaimed(JobExecutionContext ctx) {
         return loadSelection(ctx)
                 .flatMap(selection ->
                         ctx.extract().processBatch(selection)
@@ -51,9 +65,9 @@ public record ProcessBatchWorkUnit(Job job, UUID batchId) implements WorkUnit {
                 .onErrorResume(JobNotFoundException.class, e -> Mono.empty())
                 .onErrorResume(NoSuchElementException.class, e -> Mono.empty())
                 .then();
-    }
+    }*/
 
-    private Mono<BatchSelection> loadSelection(JobExecutionContext ctx) {
+    /*private Mono<BatchSelection> loadSelection(JobExecutionContext ctx) {
         Mono<Job> jobMono = Mono.fromCallable(() -> ctx.persistence().getJob(job.id()))
                 .subscribeOn(Schedulers.boundedElastic())
                 .map(opt -> opt.orElseThrow(() ->
@@ -84,5 +98,5 @@ public record ProcessBatchWorkUnit(Job job, UUID batchId) implements WorkUnit {
                 .subscribeOn(Schedulers.boundedElastic())
                 .onErrorResume(JobNotFoundException.class, e -> Mono.empty())
                 .then();
-    }
+    }*/
 }

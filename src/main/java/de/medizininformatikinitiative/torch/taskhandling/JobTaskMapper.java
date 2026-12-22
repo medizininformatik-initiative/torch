@@ -86,7 +86,7 @@ public class JobTaskMapper {
         }
 
         if (job.status() == JobStatus.COMPLETED) {
-            job.batches().keySet().forEach(batchId -> {
+            job.batchStates().keySet().forEach(batchId -> {
                 if (resultFileManager.consentAuditExists(job.id().toString(), batchId)) {
                     Task.TaskOutputComponent output = new Task.TaskOutputComponent();
                     output.setType(new CodeableConcept().setText("Consent audit NDJSON"));
@@ -108,7 +108,7 @@ public class JobTaskMapper {
      * for it, e.g. right after a restart before the batch has resumed processing.
      */
     private void addProgressExtension(Task task, Job job) {
-        long completedBatches = job.batches().values().stream()
+        long completedBatches = job.batchStates().values().stream()
                 .filter(bs -> bs.status().isDone())
                 .count();
 
@@ -116,10 +116,10 @@ public class JobTaskMapper {
         progress.setUrl(TORCH_JOB_PROGRESS_EXTENSION);
         progress.addExtension("cohortSize", new IntegerType(job.cohortSize()));
         progress.addExtension("batchSize", new IntegerType(batchSize));
-        progress.addExtension("batchesTotal", new IntegerType(job.batches().size()));
+        progress.addExtension("batchesTotal", new IntegerType(job.batchStates().size()));
         progress.addExtension("batchesCompleted", new IntegerType((int) completedBatches));
 
-        for (BatchState bs : job.batches().values()) {
+        for (BatchState bs : job.batchStates().values()) {
             if (bs.status() != WorkUnitStatus.IN_PROGRESS) {
                 continue;
             }
