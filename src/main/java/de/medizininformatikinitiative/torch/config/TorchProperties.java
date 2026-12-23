@@ -1,5 +1,6 @@
 package de.medizininformatikinitiative.torch.config;
 
+import de.medizininformatikinitiative.torch.model.management.ResourceStorage;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -26,10 +27,14 @@ public record TorchProperties(
         boolean useCql,
         boolean disableConsentCalculation,
         boolean enableEncounterShift,
-        @Min(value = 0, message = "Encounter shift max days must be at least 0") int encounterShiftMaxDays
+        @Min(value = 0, message = "Encounter shift max days must be at least 0") int encounterShiftMaxDays,
+        ResourceStorage resourceStorage
 ) {
 
     public TorchProperties {
+        if (resourceStorage == null) {
+            resourceStorage = ResourceStorage.LIVE;
+        }
         if (!useCql) {
             if (flare == null) {
                 throw new IllegalArgumentException("When useCql is false, flare.url must be a non-empty string");

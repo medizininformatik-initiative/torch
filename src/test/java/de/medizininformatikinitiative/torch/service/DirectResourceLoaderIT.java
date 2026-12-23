@@ -1,5 +1,7 @@
 package de.medizininformatikinitiative.torch.service;
 
+import java.util.stream.Collectors;
+import java.util.Map;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.medizininformatikinitiative.torch.Torch;
 import de.medizininformatikinitiative.torch.exceptions.ConsentFormatException;
@@ -88,6 +90,7 @@ class DirectResourceLoaderIT {
 
         Mono<PatientBatchWithConsent> result = dLoader.directLoadPatientCompartment(
                 crtdl.dataExtraction().attributeGroups(),
+                byId(crtdl.dataExtraction().attributeGroups()),
                 bwc
         );
 
@@ -187,7 +190,7 @@ class DirectResourceLoaderIT {
         var group = new AnnotatedAttributeGroup("coverage", "Coverage", profile, List.of(), List.of());
         var batch = PatientBatchWithConsent.fromBatch(PatientBatch.of("1", "2"));
 
-        StepVerifier.create(dLoader.directLoadPatientCompartment(List.of(group), batch))
+        StepVerifier.create(dLoader.directLoadPatientCompartment(List.of(group), byId(List.of(group)), batch))
                 .assertNext(result -> assertThat(result.get("1").bundle().cache())
                         .containsKey(ExtractionId.fromRelativeUrl("Coverage/coverage-patient-1")))
                 .verifyComplete();
@@ -198,5 +201,9 @@ class DirectResourceLoaderIT {
         try (FileInputStream fis = new FileInputStream(name)) {
             return validator.validateAndAnnotate(objectMapper.readValue(fis, Crtdl.class));
         }
+    }
+
+    private static Map<String, AnnotatedAttributeGroup> byId(List<AnnotatedAttributeGroup> groups) {
+        return groups.stream().collect(Collectors.toMap(AnnotatedAttributeGroup::id, g -> g));
     }
 }

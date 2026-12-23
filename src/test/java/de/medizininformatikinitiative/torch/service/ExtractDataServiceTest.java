@@ -222,7 +222,7 @@ class ExtractDataServiceTest {
             when(selection.batch()).thenReturn(rawBatch);
             PatientBatchWithConsent bwc = onePatientBatch(batchId);
 
-            when(directResourceLoader.directLoadPatientCompartment(anyList(), any()))
+            when(directResourceLoader.directLoadPatientCompartment(anyList(), anyMap(), any()))
                     .thenReturn(Mono.just(bwc));
             when(referenceResolver.resolvePatientBatch(eq(bwc), anyMap()))
                     .thenReturn(Mono.just(bwc));
@@ -278,7 +278,7 @@ class ExtractDataServiceTest {
             when(selection.batch()).thenReturn(rawBatch);
             PatientBatchWithConsent bwc = onePatientBatch(batchId);
 
-            when(directResourceLoader.directLoadPatientCompartment(anyList(), any())).thenReturn(Mono.just(bwc));
+            when(directResourceLoader.directLoadPatientCompartment(anyList(), anyMap(), any())).thenReturn(Mono.just(bwc));
             when(referenceResolver.resolvePatientBatch(eq(bwc), anyMap())).thenReturn(Mono.just(bwc));
             when(cascadingDelete.handlePatientBatch(eq(bwc), anyMap())).thenReturn(bwc);
 
@@ -334,7 +334,7 @@ class ExtractDataServiceTest {
             when(consentHandler.fetchAndBuildConsentInfo(Set.of(termcode), rawBatch))
                     .thenReturn(Mono.just(bwc));
 
-            when(directResourceLoader.directLoadPatientCompartment(anyList(), eq(bwc)))
+            when(directResourceLoader.directLoadPatientCompartment(anyList(), anyMap(), eq(bwc)))
                     .thenReturn(Mono.just(bwc));
             when(referenceResolver.resolvePatientBatch(eq(bwc), anyMap()))
                     .thenReturn(Mono.just(bwc));
@@ -389,7 +389,7 @@ class ExtractDataServiceTest {
 
             PatientBatchWithConsent bwc = onePatientBatch(batchId);
 
-            when(directResourceLoader.directLoadPatientCompartment(anyList(), any()))
+            when(directResourceLoader.directLoadPatientCompartment(anyList(), anyMap(), any()))
                     .thenReturn(Mono.just(bwc));
             when(referenceResolver.resolvePatientBatch(eq(bwc), anyMap()))
                     .thenReturn(Mono.just(bwc));
@@ -544,7 +544,7 @@ class ExtractDataServiceTest {
             when(bwc.id()).thenReturn(batchId);
             when(bwc.diagnostics()).thenReturn(BatchDiagnostics.empty());
             when(consentHandler.fetchAndBuildConsentInfo(Set.of(termcode), rawBatch)).thenReturn(Mono.just(bwc));
-            when(directResourceLoader.directLoadPatientCompartment(any(), eq(bwc)))
+            when(directResourceLoader.directLoadPatientCompartment(any(), anyMap(), eq(bwc)))
                     .thenReturn(Mono.error(new RuntimeException("direct load reached")));
 
             StepVerifier.create(service.processBatch(selection))
@@ -666,7 +666,7 @@ class ExtractDataServiceTest {
             when(groups.allGroups()).thenReturn(Map.of());
 
             ResourceBundle rb = new ResourceBundle();
-            when(directResourceLoader.processCoreAttributeGroups(anyList(), any(ResourceBundle.class), any()))
+            when(directResourceLoader.processCoreAttributeGroups(anyList(), anyMap(), any(ResourceBundle.class), any()))
                     .thenReturn(Mono.just(rb));
             when(referenceResolver.resolveCoreBundle(eq(rb), anyMap(), any()))
                     .thenReturn(Mono.just(rb));
@@ -705,7 +705,7 @@ class ExtractDataServiceTest {
             when(groups.allGroups()).thenReturn(Map.of());
 
             ResourceBundle rb = new ResourceBundle();
-            when(directResourceLoader.processCoreAttributeGroups(anyList(), any(ResourceBundle.class), any()))
+            when(directResourceLoader.processCoreAttributeGroups(anyList(), anyMap(), any(ResourceBundle.class), any()))
                     .thenReturn(Mono.just(rb));
             when(referenceResolver.resolveCoreBundle(eq(rb), anyMap(), any()))
                     .thenReturn(Mono.just(rb));
@@ -743,7 +743,7 @@ class ExtractDataServiceTest {
             when(groups.allGroups()).thenReturn(Map.of());
 
             ResourceBundle rb = new ResourceBundle();
-            when(directResourceLoader.processCoreAttributeGroups(anyList(), any(ResourceBundle.class), any())).thenReturn(Mono.just(rb));
+            when(directResourceLoader.processCoreAttributeGroups(anyList(), anyMap(), any(ResourceBundle.class), any())).thenReturn(Mono.just(rb));
             when(referenceResolver.resolveCoreBundle(eq(rb), anyMap(), any())).thenReturn(Mono.just(rb));
             when(dataStore.groupReferencesByTypeInChunks(any())).thenReturn(List.of());
 
@@ -776,7 +776,7 @@ class ExtractDataServiceTest {
             when(groups.allGroups()).thenReturn(Map.of());
 
             ResourceBundle rb = new ResourceBundle();
-            when(directResourceLoader.processCoreAttributeGroups(anyList(), any(ResourceBundle.class), any()))
+            when(directResourceLoader.processCoreAttributeGroups(anyList(), anyMap(), any(ResourceBundle.class), any()))
                     .thenReturn(Mono.just(rb));
             when(referenceResolver.resolveCoreBundle(eq(rb), anyMap(), any()))
                     .thenReturn(Mono.just(rb));
@@ -814,7 +814,7 @@ class ExtractDataServiceTest {
             when(groups.allGroups()).thenReturn(Map.of());
 
             ResourceBundle rb = new ResourceBundle();
-            when(directResourceLoader.processCoreAttributeGroups(anyList(), any(ResourceBundle.class), any()))
+            when(directResourceLoader.processCoreAttributeGroups(anyList(), anyMap(), any(ResourceBundle.class), any()))
                     .thenReturn(Mono.just(rb));
             when(referenceResolver.resolveCoreBundle(eq(rb), anyMap(), any()))
                     .thenReturn(Mono.just(rb));
@@ -846,7 +846,7 @@ class ExtractDataServiceTest {
             when(groups.allGroups()).thenReturn(Map.of());
 
             ResourceBundle rb = new ResourceBundle();
-            when(directResourceLoader.processCoreAttributeGroups(anyList(), any(ResourceBundle.class), any()))
+            when(directResourceLoader.processCoreAttributeGroups(anyList(), anyMap(), any(ResourceBundle.class), any()))
                     .thenReturn(Mono.just(rb));
             when(referenceResolver.resolveCoreBundle(eq(rb), anyMap(), any()))
                     .thenReturn(Mono.just(rb));

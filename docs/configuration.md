@@ -255,6 +255,17 @@ mis-modelled Encounters.
 
 ---
 
+#### `TORCH_RESOURCE_STORAGE` <Badge type="warning" text="Experimental"/>
+
+How loaded resources are held in memory between loading and the final copy and redaction of a batch.
+`live` keeps them as parsed objects. `bytes` keeps them as JSON and needs less memory, but parses each resource
+again before it is copied and redacted. `compressed` additionally compresses the JSON: it needs the least memory and
+the most CPU. The setting does not change the extracted data.
+
+**Default:** `live`
+
+---
+
 #### `TORCH_INCLUSIONCONSENTCHECK_ENABLED` <Badge type="warning" text="Experimental"/>
 
 Flag indicating whether patients are removed from a batch when none of the resources fulfilling an inclusion

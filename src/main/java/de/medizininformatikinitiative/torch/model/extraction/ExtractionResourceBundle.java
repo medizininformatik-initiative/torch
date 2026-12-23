@@ -3,6 +3,7 @@ package de.medizininformatikinitiative.torch.model.extraction;
 import ca.uhn.fhir.context.FhirContext;
 import de.medizininformatikinitiative.torch.model.management.PatientResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
+import de.medizininformatikinitiative.torch.model.management.StoredResource;
 import de.medizininformatikinitiative.torch.util.ResourceUtils;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.DateTimeType;
@@ -37,7 +38,7 @@ import static org.hl7.fhir.r4.model.Bundle.HTTPVerb.PUT;
  *   <li><b>extractionInfoMap</b> – metadata about each resource
  *       (attribute groups and allowed references), used for extraction and later provenance generation.</li>
  *   <li><b>cache</b> – the resolved FHIR resources themselves, stored as
- *       Optional<Resource>. Empty values indicate unresolved references.</li>
+ *       Optional<StoredResource>. Empty values indicate unresolved references.</li>
  * </ul>
  *
  * <p>The structure is thread-safe (ConcurrentHashMap) and supports merging:
@@ -52,7 +53,7 @@ import static org.hl7.fhir.r4.model.Bundle.HTTPVerb.PUT;
  * @param cache             resolved FHIR resources per resourceId
  */
 public record ExtractionResourceBundle(ConcurrentHashMap<ExtractionId, ResourceExtractionInfo> extractionInfoMap,
-                                       ConcurrentHashMap<ExtractionId, Optional<Resource>> cache) {
+                                       ConcurrentHashMap<ExtractionId, Optional<StoredResource>> cache) {
 
     public static final String PROGRAM_URL = "https://www.medizininformatik-initiative.de/fhir/fdpg/NamingSystem/program";
     public static final String ATTRIBUTE_GROUP_URL = "https://www.medizininformatik-initiative.de/fhir/fdpg/NamingSystem/attribute_group";
@@ -78,12 +79,11 @@ public record ExtractionResourceBundle(ConcurrentHashMap<ExtractionId, ResourceE
         return of(patientResourceBundle.bundle());
     }
 
+    /**
+     * Returns the resource with the given ID, parsing it if it is stored encoded.
+     */
     public Optional<Resource> getResource(ExtractionId id) {
-        return cache.getOrDefault(id, Optional.empty());
-    }
-
-    public Optional<Resource> markMissing(ExtractionId id) {
-        return cache.get(id);
+        return cache.getOrDefault(id, Optional.empty()).map(StoredResource::resource);
     }
 
     public void put(ExtractionId id) {
@@ -93,7 +93,7 @@ public record ExtractionResourceBundle(ConcurrentHashMap<ExtractionId, ResourceE
     public boolean put(Resource resource) {
         try {
             ExtractionId id = ResourceUtils.getRelativeURL(resource);
-            cache.put(id, Optional.of(resource));
+            cache.put(id, Optional.of(new StoredResource.Live(resource)));
             return true;
         } catch (IllegalArgumentException ex) {
             return false;
@@ -108,7 +108,7 @@ public record ExtractionResourceBundle(ConcurrentHashMap<ExtractionId, ResourceE
         Map<ExtractionId, ResourceExtractionInfo> mergedInfo = new HashMap<>(this.extractionInfoMap);
         mergedInfo.putAll(other.extractionInfoMap); // safe, immutable values
 
-        ConcurrentHashMap<ExtractionId, Optional<Resource>> newCache = new ConcurrentHashMap<>(this.cache);
+        ConcurrentHashMap<ExtractionId, Optional<StoredResource>> newCache = new ConcurrentHashMap<>(this.cache);
 
         other.cache.forEach((k, v) -> {
             if (v.isPresent()) newCache.put(k, v);
@@ -174,8 +174,8 @@ public record ExtractionResourceBundle(ConcurrentHashMap<ExtractionId, ResourceE
                 .filter(e -> extractionInfoMap.containsKey(e.getKey()))
                 .sorted(Map.Entry.comparingByKey())
                 .forEach(entry -> entry.getValue()
-                        .ifPresent(resource ->
-                                bundle.addEntry(createBundleEntry(resource))));
+                        .ifPresent(stored ->
+                                bundle.addEntry(createBundleEntry(stored.resource()))));
 
         // 2. one Provenance per groupId
         buildProvenance(extractionId).forEach(p ->

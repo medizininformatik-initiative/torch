@@ -1,7 +1,6 @@
 package de.medizininformatikinitiative.torch.util;
 
 import ca.uhn.fhir.context.FhirContext;
-import ca.uhn.fhir.fhirpath.IFhirPath;
 import de.medizininformatikinitiative.torch.exceptions.MustHaveViolatedException;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttribute;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttributeGroup;
@@ -23,10 +22,10 @@ import java.util.stream.Stream;
 @Component
 public class ReferenceExtractor {
     private static final Logger logger = LoggerFactory.getLogger(ReferenceExtractor.class);
-    private final ThreadLocal<IFhirPath> fhirPathEngine;
+    private final CachingFhirPath fhirPath;
 
     public ReferenceExtractor(FhirContext ctx) {
-        this.fhirPathEngine = FhirPathEngines.threadLocal(ctx);
+        this.fhirPath = new CachingFhirPath(ctx);
     }
 
     public List<ReferenceWrapper> extract(Resource resource, Map<String, AnnotatedAttributeGroup> groupMap, String groupId) throws MustHaveViolatedException.AttributeViolated {
@@ -70,7 +69,7 @@ public class ReferenceExtractor {
         if (resource == null || annotatedAttribute == null) return List.of();
 
         // Evaluate FHIRPath - library usually returns empty list, but we stream it safely
-        List<Base> elements = fhirPathEngine.get().evaluate(resource, annotatedAttribute.fhirPath(), Base.class);
+        List<Base> elements = fhirPath.evaluate(resource, annotatedAttribute.fhirPath());
 
         List<ExtractionId> references = Optional.ofNullable(elements).orElse(List.of()).stream()
                 .filter(Objects::nonNull)

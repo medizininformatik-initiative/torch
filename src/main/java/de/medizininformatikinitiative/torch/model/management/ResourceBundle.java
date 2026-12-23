@@ -23,6 +23,7 @@ import java.util.stream.Collectors;
  * @param parentResourceGroupToResourceAttributesMap
  * @param childResourceGroupToResourceAttributesMap
  * @param cache
+ * @param classifications                            classification per resource ID, see {@link ResourceClassification}
  */
 public record ResourceBundle(
         ConcurrentHashMap<ResourceAttribute, Set<ResourceGroup>> resourceAttributeToParentResourceGroup,
@@ -31,10 +32,11 @@ public record ResourceBundle(
         ConcurrentHashMap<ResourceAttribute, Boolean> resourceAttributeValidity,
         ConcurrentHashMap<ResourceGroup, Set<ResourceAttribute>> parentResourceGroupToResourceAttributesMap,
         ConcurrentHashMap<ResourceGroup, Set<ResourceAttribute>> childResourceGroupToResourceAttributesMap,
-        ConcurrentHashMap<ExtractionId, Optional<Resource>> cache) {
+        ConcurrentHashMap<ExtractionId, Optional<StoredResource>> cache,
+        ConcurrentHashMap<ExtractionId, ResourceClassification> classifications) {
 
     public ResourceBundle() {
-        this(new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+        this(new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
     }
 
     /**
@@ -44,7 +46,7 @@ public record ResourceBundle(
      * @return resource when in cache, optional.empty() when fetch was attempted but not successful
      * or null when reference is not known to cache.
      */
-    public Optional<Resource> get(ExtractionId reference) {
+    public Optional<StoredResource> get(ExtractionId reference) {
         return cache.get(reference);
     }
 
@@ -174,13 +176,23 @@ public record ResourceBundle(
     }
 
     public boolean put(Resource resource, String groupId, boolean valid) {
+        return put(resource, ResourceStorage.LIVE, groupId, valid);
+    }
+
+    /**
+     * Puts the resource, stored as {@code storage} says, unless a resource with its ID is already present, and records
+     * the validity of the resource for the attribute group.
+     *
+     * @return whether no resource with the ID was present
+     */
+    public boolean put(Resource resource, ResourceStorage storage, String groupId, boolean valid) {
         ExtractionId resourceUrl;
         try {
             resourceUrl = ResourceUtils.getRelativeURL(resource);
             boolean isNew = !cache.containsKey(resourceUrl);
             ResourceGroup group = new ResourceGroup(resourceUrl, groupId);
             addResourceGroupValidity(group, valid);
-            cache.putIfAbsent(resourceUrl, Optional.of(resource));
+            cache.computeIfAbsent(resourceUrl, id -> Optional.of(storage.store(resource)));
             return isNew;
         } catch (IllegalArgumentException e) {
             return false;
@@ -204,7 +216,7 @@ public record ResourceBundle(
         try {
             ExtractionId resourceUrl = ResourceUtils.getRelativeURL(resource);
             wrapper.groupSet().forEach(group -> addResourceGroupValidity(new ResourceGroup(resourceUrl, group), true));
-            cache.put(resourceUrl, Optional.of(resource));
+            cache.put(resourceUrl, Optional.of(new StoredResource.Live(resource)));
 
             return true;
         } catch (IllegalArgumentException e) {
@@ -234,6 +246,7 @@ public record ResourceBundle(
 
     public void remove(ExtractionId id) {
         cache.remove(id);
+        classifications.remove(id);
     }
 
     public Boolean isEmpty() {
@@ -249,13 +262,24 @@ public record ResourceBundle(
     }
 
     public boolean put(Resource resource) {
+        return put(resource, ResourceStorage.LIVE);
+    }
+
+    /**
+     * Puts the resource, stored as {@code storage} says, replacing a resource with the same ID and dropping its
+     * classification.
+     *
+     * @return whether the resource has a usable ID and was put
+     */
+    public boolean put(Resource resource, ResourceStorage storage) {
         if (resource == null) {
             return false;
         }
         ExtractionId id;
         try {
             id = ResourceUtils.getRelativeURL(resource);
-            cache.put(id, Optional.of(resource));
+            cache.put(id, Optional.of(storage.store(resource)));
+            classifications.remove(id);
             return true;
         } catch (IllegalArgumentException e) {
             return false;

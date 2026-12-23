@@ -1,5 +1,6 @@
 package de.medizininformatikinitiative.torch.model.extraction;
 
+import de.medizininformatikinitiative.torch.model.management.StoredResource;
 import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Condition;
@@ -175,6 +176,19 @@ class ExtractionResourceBundleTest {
         var counts = bundle.resourceInclusionCounts(id -> id.resourceType().equals("Patient"));
 
         assertThat(counts).containsExactlyInAnyOrderEntriesOf(Map.of("G1", 1));
+    }
+
+    @Test
+    void getResource_returnsOnlyPresentResources() {
+        ExtractionResourceBundle bundle = new ExtractionResourceBundle(new ConcurrentHashMap<>(), CacheBuilder.create()
+                .with("Patient/present", new Patient().setId("Patient/present"))
+                .empty("Patient/missing")
+                .build());
+
+        assertThat(bundle.getResource(ExtractionId.fromRelativeUrl("Patient/unknown"))).isEmpty();
+        assertThat(bundle.getResource(ExtractionId.fromRelativeUrl("Patient/missing"))).isEmpty();
+        assertThat(bundle.getResource(ExtractionId.fromRelativeUrl("Patient/present")))
+                .hasValueSatisfying(r -> assertThat(r.getIdElement().getIdPart()).isEqualTo("present"));
     }
 
     @Test
@@ -376,12 +390,12 @@ class ExtractionResourceBundleTest {
     }
 
     private static final class CacheBuilder {
-        private final ConcurrentHashMap<ExtractionId, Optional<Resource>> map = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<ExtractionId, Optional<StoredResource>> map = new ConcurrentHashMap<>();
 
         static CacheBuilder create() { return new CacheBuilder(); }
 
         CacheBuilder with(String relativeUrl, Resource resource) {
-            map.put(ExtractionId.fromRelativeUrl(relativeUrl), Optional.of(resource));
+            map.put(ExtractionId.fromRelativeUrl(relativeUrl), Optional.of(new StoredResource.Live(resource)));
             return this;
         }
 
@@ -390,7 +404,7 @@ class ExtractionResourceBundleTest {
             return this;
         }
 
-        ConcurrentHashMap<ExtractionId, Optional<Resource>> build() { return map; }
+        ConcurrentHashMap<ExtractionId, Optional<StoredResource>> build() { return map; }
     }
 }
 

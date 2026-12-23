@@ -11,7 +11,9 @@ import de.medizininformatikinitiative.torch.model.fhir.Query;
 import de.medizininformatikinitiative.torch.model.fhir.QueryParams;
 import de.medizininformatikinitiative.torch.model.management.PatientResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
+import de.medizininformatikinitiative.torch.model.management.ResourceStorage;
 import de.medizininformatikinitiative.torch.model.mapping.DseMappingTreeBase;
+import de.medizininformatikinitiative.torch.util.ResourceClassifier;
 import de.medizininformatikinitiative.torch.util.ResourceUtils;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Resource;
@@ -35,15 +37,20 @@ public class ReferenceBundleLoader {
     private final ConsentValidator consentValidator;
     private final int pageCount;
     private final DseMappingTreeBase mappingTree;
+    private final ResourceClassifier classifier;
+    private final ResourceStorage storage;
 
     public ReferenceBundleLoader(CompartmentManager compartmentManager,
                                  DataStore datastore, ConsentValidator consentValidator, int pageCount,
-                                 DseMappingTreeBase dseMappingTreeBase) {
+                                 DseMappingTreeBase dseMappingTreeBase, ResourceClassifier classifier,
+                                 ResourceStorage storage) {
         this.compartmentManager = compartmentManager;
         this.datastore = datastore;
         this.consentValidator = consentValidator;
         this.pageCount = pageCount;
         this.mappingTree = dseMappingTreeBase;
+        this.classifier = classifier;
+        this.storage = storage;
     }
 
     public Mono<List<Resource>> fetchUnknownResources(List<ExtractionId> refsOfLinkedGroup,
@@ -94,14 +101,16 @@ public class ReferenceBundleLoader {
 
     /**
      * Puts a patient resource (according to the compartment manager) into the patient bundle and core resources into
-     * the core bundle.
+     * the core bundle, and classifies the resource put.
      *
      * @param patientBundle the patient bundle the potential patient resource might be put in
      * @param coreBundle    the core bundle the potential core resource might be put in
      * @param applyConsent  whether to apply consent if it is a patient resource
      * @param resource      the resource to put into the respective bundle
+     * @param groupMap      all attribute groups by ID, to classify the resource against
      */
-    public void cacheSearchResults(@Nullable PatientResourceBundle patientBundle, ResourceBundle coreBundle, boolean applyConsent, Resource resource) {
+    public void cacheSearchResults(@Nullable PatientResourceBundle patientBundle, ResourceBundle coreBundle, boolean applyConsent, Resource resource,
+                                   Map<String, AnnotatedAttributeGroup> groupMap) {
         ExtractionId relativeUrl = ResourceUtils.getRelativeURL(resource);
         boolean isPatientResource = compartmentManager.isInCompartment(relativeUrl);
 
@@ -114,12 +123,14 @@ public class ReferenceBundleLoader {
             try {
                 assert patientBundle != null;
                 consentValidator.checkPatientIdAndConsent(patientBundle, applyConsent, resource);
-                patientBundle.bundle().put(resource);
+                patientBundle.bundle().put(resource, storage);
+                classifier.classification(patientBundle.bundle(), resource, groupMap);
             } catch (ConsentViolatedException | PatientIdNotFoundException | ReferenceToPatientException e) {
                 patientBundle.put(relativeUrl);
             }
         } else {
-            coreBundle.put(resource);
+            coreBundle.put(resource, storage);
+            classifier.classification(coreBundle, resource, groupMap);
         }
     }
 

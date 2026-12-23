@@ -120,7 +120,7 @@ class WebConfigTest {
                 false, // useCql
                 false, // disableConsentCalculation
                 true, // enableEncounterShift
-                7 // encounterShiftMaxDays
+                7, null // encounterShiftMaxDays
         );
     }
 

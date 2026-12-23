@@ -31,6 +31,7 @@ class ResourceExtractionInfoTest {
                 new ConcurrentHashMap<>(attributeValidity),
                 new ConcurrentHashMap<>(),
                 new ConcurrentHashMap<>(),
+                new ConcurrentHashMap<>(),
                 new ConcurrentHashMap<>()
         );
     }

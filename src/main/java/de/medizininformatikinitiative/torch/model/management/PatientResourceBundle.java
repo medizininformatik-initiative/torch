@@ -34,7 +34,7 @@ public record PatientResourceBundle(String patientId, NonContinuousPeriod consen
         this(patientID, NonContinuousPeriod.of(), bundle);
     }
 
-    public Optional<Resource> get(ExtractionId id) {
+    public Optional<StoredResource> get(ExtractionId id) {
         return bundle.get(id);
     }
 

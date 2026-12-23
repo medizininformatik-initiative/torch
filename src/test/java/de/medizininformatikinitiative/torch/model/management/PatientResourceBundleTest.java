@@ -34,7 +34,7 @@ class PatientResourceBundleTest {
 
         Optional<?> retrieved = bundle.get(patId1);
         assertThat(retrieved).isPresent();
-        assertThat(retrieved.get()).isEqualTo(patient);
+        assertThat(retrieved.get()).isEqualTo(new StoredResource.Live(patient));
     }
 
     @Test

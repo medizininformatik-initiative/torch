@@ -1,5 +1,7 @@
 package de.medizininformatikinitiative.torch.service;
 
+import de.medizininformatikinitiative.torch.model.management.ResourceStorage;
+import de.medizininformatikinitiative.torch.model.management.StoredResource;
 import ca.uhn.fhir.context.FhirContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.medizininformatikinitiative.torch.consent.ConsentCheckOutcome;
@@ -27,6 +29,8 @@ import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ResourceGroup;
 import de.medizininformatikinitiative.torch.model.mapping.DseMappingTreeBase;
 import de.medizininformatikinitiative.torch.util.ProfileMustHaveChecker;
+import de.medizininformatikinitiative.torch.util.ReferenceExtractor;
+import de.medizininformatikinitiative.torch.util.ResourceClassifier;
 import org.hl7.fhir.r4.model.Account;
 import org.hl7.fhir.r4.model.Coverage;
 import org.hl7.fhir.r4.model.DateTimeType;
@@ -50,6 +54,7 @@ import java.io.File;
 import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -61,7 +66,7 @@ import static de.medizininformatikinitiative.torch.diagnostics.exclusions.Resour
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -81,6 +86,13 @@ class DirectResourceLoaderTest {
     @Mock
     ProfileMustHaveChecker profileMustHaveChecker;
 
+    @Mock
+    ReferenceExtractor referenceExtractor;
+
+    static Map<String, AnnotatedAttributeGroup> byId(List<AnnotatedAttributeGroup> groups) {
+        return groups.stream().collect(Collectors.toMap(AnnotatedAttributeGroup::id, g -> g));
+    }
+
     DirectResourceLoader directResourceLoader;
 
     @BeforeEach
@@ -88,9 +100,10 @@ class DirectResourceLoaderTest {
         directResourceLoader = new DirectResourceLoader(
                 dataStore,
                 dseMappingTreeBase,
-                profileMustHaveChecker,
+                new ResourceClassifier(profileMustHaveChecker, referenceExtractor),
                 consentValidator,
-                TestPatientLinkResolver.get()
+                TestPatientLinkResolver.get(),
+                ResourceStorage.LIVE
         );
     }
 
@@ -105,9 +118,9 @@ class DirectResourceLoaderTest {
             when(dataStore.search(any(Query.class), eq(DomainResource.class)))
                     .thenReturn(Flux.empty());
 
-            ResourceBundle bundle = mock(ResourceBundle.class);
+            ResourceBundle bundle = spy(new ResourceBundle());
 
-            StepVerifier.create(directResourceLoader.processCoreAttributeGroup(group, bundle, BatchExclusions.empty()))
+            StepVerifier.create(directResourceLoader.processCoreAttributeGroup(group, Map.of(group.id(), group), bundle, BatchExclusions.empty()))
                     .verifyComplete();
         }
 
@@ -119,9 +132,9 @@ class DirectResourceLoaderTest {
             when(dataStore.search(any(Query.class), eq(DomainResource.class)))
                     .thenReturn(Flux.empty());
 
-            ResourceBundle bundle = mock(ResourceBundle.class);
+            ResourceBundle bundle = spy(new ResourceBundle());
 
-            StepVerifier.create(directResourceLoader.processCoreAttributeGroup(group, bundle, BatchExclusions.empty()))
+            StepVerifier.create(directResourceLoader.processCoreAttributeGroup(group, Map.of(group.id(), group), bundle, BatchExclusions.empty()))
                     .expectError(MustHaveViolatedException.class)
                     .verify();
         }
@@ -138,16 +151,16 @@ class DirectResourceLoaderTest {
                     .thenReturn(Flux.just(obs));
 
             MustHaveEvaluation eval = new MustHaveEvaluation.NotApplicable();
-            when(profileMustHaveChecker.evaluateFirst(eq(obs), eq(group))).thenReturn(eval);
+            when(profileMustHaveChecker.evaluateFirst(eq(obs), eq(group), any())).thenReturn(eval);
 
-            ResourceBundle bundle = mock(ResourceBundle.class);
+            ResourceBundle bundle = spy(new ResourceBundle());
             BatchExclusions batchExclusions = BatchExclusions.empty();
 
-            StepVerifier.create(directResourceLoader.processCoreAttributeGroup(group, bundle, batchExclusions))
+            StepVerifier.create(directResourceLoader.processCoreAttributeGroup(group, Map.of(group.id(), group), bundle, batchExclusions))
                     .expectError(MustHaveViolatedException.class)
                     .verify();
 
-            verify(bundle).put(obs, "core", false);
+            verify(bundle).put(obs, ResourceStorage.LIVE, "core", false);
 
             assertThat(batchExclusions.getResourceExclusions()).isEmpty();
         }
@@ -166,15 +179,15 @@ class DirectResourceLoaderTest {
 
             MustHaveEvaluation ok = new MustHaveEvaluation.Fulfilled();
 
-            when(profileMustHaveChecker.evaluateFirst(eq(obs), eq(group)))
+            when(profileMustHaveChecker.evaluateFirst(eq(obs), eq(group), any()))
                     .thenReturn(ok);
 
-            ResourceBundle bundle = mock(ResourceBundle.class);
+            ResourceBundle bundle = spy(new ResourceBundle());
 
-            StepVerifier.create(directResourceLoader.processCoreAttributeGroup(group, bundle, BatchExclusions.empty()))
+            StepVerifier.create(directResourceLoader.processCoreAttributeGroup(group, Map.of(group.id(), group), bundle, BatchExclusions.empty()))
                     .verifyComplete();
 
-            verify(bundle).put(obs, "core", true);
+            verify(bundle).put(obs, ResourceStorage.LIVE, "core", true);
         }
 
         @Test
@@ -191,17 +204,17 @@ class DirectResourceLoaderTest {
 
             MustHaveEvaluation violated = new MustHaveEvaluation.Violated(attr);
 
-            when(profileMustHaveChecker.evaluateFirst(eq(obs), eq(group)))
+            when(profileMustHaveChecker.evaluateFirst(eq(obs), eq(group), any()))
                     .thenReturn(violated);
 
-            ResourceBundle bundle = mock(ResourceBundle.class);
+            ResourceBundle bundle = spy(new ResourceBundle());
             BatchExclusions batchExclusions = BatchExclusions.empty();
 
-            StepVerifier.create(directResourceLoader.processCoreAttributeGroup(group, bundle, batchExclusions))
+            StepVerifier.create(directResourceLoader.processCoreAttributeGroup(group, Map.of(group.id(), group), bundle, batchExclusions))
                     .expectError(MustHaveViolatedException.class)
                     .verify();
 
-            verify(bundle).put(obs, "core", false);
+            verify(bundle).put(obs, ResourceStorage.LIVE, "core", false);
 
             assertThat(batchExclusions.getResourceExclusions()).containsExactly(new ResourceExclusionEvent(MUST_HAVE, group.id(), "Observation/xyz", "",
                     "Observation.subject", ""));
@@ -236,6 +249,7 @@ class DirectResourceLoaderTest {
 
             StepVerifier.create(directResourceLoader.processPatientAttributeGroups(
                             List.of(group),
+                            byId(List.of(group)),
                             batchWithConsent,
                             safeSet
                     ))
@@ -277,6 +291,7 @@ class DirectResourceLoaderTest {
 
             StepVerifier.create(directResourceLoader.processPatientAttributeGroups(
                             List.of(group),
+                            byId(List.of(group)),
                             batchWithConsent,
                             safeSet
                     ))
@@ -316,11 +331,12 @@ class DirectResourceLoaderTest {
             when(dataStore.search(any(), any())).thenReturn(Flux.just(observation));
             when(consentValidator.checkConsent(eq(observation), eq("1"), eq(batchWithConsent)))
                     .thenReturn(ConsentCheckResult.of(ConsentCheckOutcome.IN_PERIOD));
-            when(profileMustHaveChecker.evaluateFirst(observation, group))
+            when(profileMustHaveChecker.evaluateFirst(eq(observation), eq(group), any()))
                     .thenReturn(new MustHaveEvaluation.Fulfilled());
 
             StepVerifier.create(directResourceLoader.processPatientAttributeGroups(
                             List.of(group),
+                            byId(List.of(group)),
                             batchWithConsent,
                             safeSet
                     ))
@@ -328,7 +344,7 @@ class DirectResourceLoaderTest {
                         assertThat(res.get("1").bundle().cache())
                                 .isEqualTo(Map.of(
                                         ExtractionId.fromRelativeUrl("Observation/xyz"),
-                                        Optional.of(observation)
+                                        Optional.of(new StoredResource.Live(observation))
                                 ));
                     })
                     .verifyComplete();
@@ -349,11 +365,12 @@ class DirectResourceLoaderTest {
             coverage.setBeneficiary(new Reference("Patient/1"));
 
             when(dataStore.search(any(), any())).thenReturn(Flux.just(coverage));
-            when(profileMustHaveChecker.evaluateFirst(eq(coverage), eq(group)))
+            when(profileMustHaveChecker.evaluateFirst(eq(coverage), eq(group), any()))
                     .thenReturn(new MustHaveEvaluation.Fulfilled());
 
             StepVerifier.create(directResourceLoader.processPatientAttributeGroups(
-                            List.of(group), batchWithConsent, new HashSet<>(List.of("1"))))
+                            List.of(group),
+                            byId(List.of(group)), batchWithConsent, new HashSet<>(List.of("1"))))
                     .assertNext(res -> assertThat(res.get("1").bundle().cache())
                             .containsKey(ExtractionId.fromRelativeUrl("Coverage/cov")))
                     .verifyComplete();
@@ -373,7 +390,8 @@ class DirectResourceLoaderTest {
             when(dataStore.search(any(), any())).thenReturn(Flux.just(account));
 
             StepVerifier.create(directResourceLoader.processPatientAttributeGroups(
-                            List.of(group), batchWithConsent, new HashSet<>(List.of("1"))))
+                            List.of(group),
+                            byId(List.of(group)), batchWithConsent, new HashSet<>(List.of("1"))))
                     .assertNext(res -> assertThat(res.get("1").bundle().cache())
                             .doesNotContainKey(ExtractionId.fromRelativeUrl("Account/acc")))
                     .verifyComplete();
@@ -394,11 +412,12 @@ class DirectResourceLoaderTest {
             account.addSubject(new Reference("Patient/1"));
 
             when(dataStore.search(any(), any())).thenReturn(Flux.just(account));
-            when(profileMustHaveChecker.evaluateFirst(eq(account), eq(group)))
+            when(profileMustHaveChecker.evaluateFirst(eq(account), eq(group), any()))
                     .thenReturn(new MustHaveEvaluation.Fulfilled());
 
             StepVerifier.create(directResourceLoader.processPatientAttributeGroups(
-                            List.of(group), batchWithConsent, new HashSet<>(List.of("1"))))
+                            List.of(group),
+                            byId(List.of(group)), batchWithConsent, new HashSet<>(List.of("1"))))
                     .assertNext(res -> assertThat(res.get("1").bundle().cache())
                             .containsKey(ExtractionId.fromRelativeUrl("Account/acc")))
                     .verifyComplete();
@@ -423,7 +442,8 @@ class DirectResourceLoaderTest {
             when(dataStore.search(any(), any())).thenReturn(Flux.just(coverage));
 
             StepVerifier.create(directResourceLoader.processPatientAttributeGroups(
-                            List.of(group), batchWithConsent, new HashSet<>(List.of("1"))))
+                            List.of(group),
+                            byId(List.of(group)), batchWithConsent, new HashSet<>(List.of("1"))))
                     .assertNext(res -> assertThat(res.get("1").bundle().cache())
                             .doesNotContainKey(ExtractionId.fromRelativeUrl("Coverage/cov")))
                     .verifyComplete();
@@ -450,10 +470,11 @@ class DirectResourceLoaderTest {
 
             MustHaveEvaluation eval = new MustHaveEvaluation.NotApplicable();
 
-            when(profileMustHaveChecker.evaluateFirst(observation, group)).thenReturn(eval);
+            when(profileMustHaveChecker.evaluateFirst(eq(observation), eq(group), any())).thenReturn(eval);
 
             StepVerifier.create(directResourceLoader.processPatientAttributeGroups(
                             List.of(group),
+                            byId(List.of(group)),
                             batchWithConsent,
                             safeSet
                     ))
@@ -461,7 +482,7 @@ class DirectResourceLoaderTest {
                         assertThat(processedBatch.get("1").bundle().cache())
                                 .containsEntry(
                                         ExtractionId.fromRelativeUrl("Observation/xyz"),
-                                        Optional.of(observation)
+                                        Optional.of(new StoredResource.Live(observation))
                                 );
 
                         assertThat(processedBatch.get("1").bundle().getValidResourceGroups())
@@ -484,8 +505,8 @@ class DirectResourceLoaderTest {
         void directLoadPatientCompartment_mustHaveResourceOutsideConsentWindow_dropsPatient() throws Exception {
             var realConsentValidator = new ConsentValidator(FhirContext.forR4(),
                     new ObjectMapper().readTree(new File("mappings/type_to_consent.json")), TestPatientLinkResolver.get());
-            var loader = new DirectResourceLoader(dataStore, dseMappingTreeBase, profileMustHaveChecker,
-                    realConsentValidator, TestPatientLinkResolver.get());
+            var loader = new DirectResourceLoader(dataStore, dseMappingTreeBase, new ResourceClassifier(profileMustHaveChecker, referenceExtractor),
+                    realConsentValidator, TestPatientLinkResolver.get(), ResourceStorage.LIVE);
 
             var mustHaveAttr = new AnnotatedAttribute("Procedure.code", "Procedure.code", true);
             var group = new AnnotatedAttributeGroup("procedure", "Procedure", "groupId", List.of(mustHaveAttr), List.of());
@@ -512,13 +533,13 @@ class DirectResourceLoaderTest {
             insideProcedure.setPerformed(new DateTimeType("2021-06-01"));
 
             when(dataStore.search(any(), any())).thenReturn(Flux.just(outsideProcedure, insideProcedure));
-            when(profileMustHaveChecker.evaluateFirst(any(), eq(group))).thenReturn(new MustHaveEvaluation.Fulfilled());
+            when(profileMustHaveChecker.evaluateFirst(any(), eq(group), any())).thenReturn(new MustHaveEvaluation.Fulfilled());
 
-            StepVerifier.create(loader.directLoadPatientCompartment(List.of(group), batch))
+            StepVerifier.create(loader.directLoadPatientCompartment(List.of(group), byId(List.of(group)), batch))
                     .assertNext(result -> assertThat(result.patientBatch().ids()).containsExactly("inside"))
                     .verifyComplete();
 
-            verify(profileMustHaveChecker, never()).evaluateFirst(eq(outsideProcedure), any());
+            verify(profileMustHaveChecker, never()).evaluateFirst(eq(outsideProcedure), any(), any());
             assertThat(batch.diagnostics().batchExclusions().getResourceExclusions()).containsExactly(
                     new ResourceExclusionEvent(CONSENT, "procedure", "Procedure/p-outside", "outside", "", "OUTSIDE_PERIODS")
             );
@@ -536,7 +557,7 @@ class DirectResourceLoaderTest {
 
             when(dataStore.search(any(), any())).thenReturn(Flux.empty());
 
-            StepVerifier.create(directResourceLoader.directLoadPatientCompartment(List.of(group), batch))
+            StepVerifier.create(directResourceLoader.directLoadPatientCompartment(List.of(group), byId(List.of(group)), batch))
                     .assertNext(result -> assertThat(result.patientBatch().ids()).isEmpty())
                     .verifyComplete();
 
@@ -555,7 +576,7 @@ class DirectResourceLoaderTest {
 
             when(dataStore.search(any(), any())).thenReturn(Flux.empty());
 
-            StepVerifier.create(directResourceLoader.directLoadPatientCompartment(List.of(first, second), batch))
+            StepVerifier.create(directResourceLoader.directLoadPatientCompartment(List.of(first, second), byId(List.of(first, second)), batch))
                     .assertNext(result -> assertThat(result.patientBatch().ids()).isEmpty())
                     .verifyComplete();
 
@@ -588,11 +609,12 @@ class DirectResourceLoaderTest {
 
             MustHaveEvaluation eval = new MustHaveEvaluation.Fulfilled();
 
-            when(profileMustHaveChecker.evaluateFirst(obs1, group)).thenReturn(eval);
+            when(profileMustHaveChecker.evaluateFirst(eq(obs1), eq(group), any())).thenReturn(eval);
 
 
             StepVerifier.create(directResourceLoader.directLoadPatientCompartment(
                             List.of(group),
+                            byId(List.of(group)),
                             batch
                     ))
                     .assertNext(result -> {
@@ -615,6 +637,7 @@ class DirectResourceLoaderTest {
 
             var result = directResourceLoader.processPatientAttributeGroups(
                     List.of(attributeGroup),
+                    byId(List.of(attributeGroup)),
                     batchWithConsent,
                     safeSet
             );
@@ -642,6 +665,7 @@ class DirectResourceLoaderTest {
 
             var result = directResourceLoader.processPatientAttributeGroups(
                     List.of(attributeGroup),
+                    byId(List.of(attributeGroup)),
                     batchWithConsent,
                     safeSet
             );
@@ -675,6 +699,7 @@ class DirectResourceLoaderTest {
 
             var result = directResourceLoader.processPatientAttributeGroups(
                     List.of(attributeGroup),
+                    byId(List.of(attributeGroup)),
                     batchWithConsent,
                     safeSet
             );
@@ -703,6 +728,7 @@ class DirectResourceLoaderTest {
 
             var result = directResourceLoader.processPatientAttributeGroups(
                     List.of(attributeGroup),
+                    byId(List.of(attributeGroup)),
                     batchWithConsent,
                     safeSet
             );
@@ -733,10 +759,11 @@ class DirectResourceLoaderTest {
 
             MustHaveEvaluation eval = new MustHaveEvaluation.Violated(mustHaveAttr);
 
-            when(profileMustHaveChecker.evaluateFirst(observation, attributeGroup)).thenReturn(eval);
+            when(profileMustHaveChecker.evaluateFirst(eq(observation), eq(attributeGroup), any())).thenReturn(eval);
 
             var result = directResourceLoader.processPatientAttributeGroups(
                     List.of(attributeGroup),
+                    byId(List.of(attributeGroup)),
                     batchWithConsent,
                     safeSet
             );
@@ -749,7 +776,7 @@ class DirectResourceLoaderTest {
                         assertThat(processedBatch.get("1").bundle().cache())
                                 .isEqualTo(Map.of(
                                         ExtractionId.fromRelativeUrl("Observation/xyz"),
-                                        Optional.of(observation)
+                                        Optional.of(new StoredResource.Live(observation))
                                 ));
 
                         assertThat(processedBatch.get("1").bundle().getValidResourceGroups())
@@ -784,8 +811,9 @@ class DirectResourceLoaderTest {
             var safeSet = new HashSet<>(List.of("1"));
 
             when(dataStore.search(any(), any())).thenReturn(Flux.just(patient));
+            when(profileMustHaveChecker.evaluateFirst(any(), any(), any())).thenReturn(new MustHaveEvaluation.NotApplicable());
 
-            directResourceLoader.processPatientAttributeGroups(List.of(patientGroup), batchWithConsent, safeSet).block();
+            directResourceLoader.processPatientAttributeGroups(List.of(patientGroup), byId(List.of(patientGroup)), batchWithConsent, safeSet).block();
 
             assertThat(patient.getMeta().getProfile()).hasSize(1);
             assertThat(patient.getMeta().getProfile().getFirst().getValue()).isEqualTo(groupRef);
@@ -807,8 +835,9 @@ class DirectResourceLoaderTest {
             var safeSet = new HashSet<>(List.of("1"));
 
             when(dataStore.search(any(), any())).thenReturn(Flux.just(patient));
+            when(profileMustHaveChecker.evaluateFirst(any(), any(), any())).thenReturn(new MustHaveEvaluation.NotApplicable());
 
-            directResourceLoader.processPatientAttributeGroups(List.of(patientGroup), batchWithConsent, safeSet).block();
+            directResourceLoader.processPatientAttributeGroups(List.of(patientGroup), byId(List.of(patientGroup)), batchWithConsent, safeSet).block();
 
             assertThat(patient.getMeta().getProfile()).hasSize(1);
             assertThat(patient.getMeta().getProfile().getFirst().getValue()).isEqualTo(groupRef);
@@ -829,8 +858,9 @@ class DirectResourceLoaderTest {
             var safeSet = new HashSet<>(List.of("1"));
 
             when(dataStore.search(any(), any())).thenReturn(Flux.just(observation));
+            when(profileMustHaveChecker.evaluateFirst(any(), any(), any())).thenReturn(new MustHaveEvaluation.NotApplicable());
 
-            directResourceLoader.processPatientAttributeGroups(List.of(observationGroup), batchWithConsent, safeSet).block();
+            directResourceLoader.processPatientAttributeGroups(List.of(observationGroup), byId(List.of(observationGroup)), batchWithConsent, safeSet).block();
 
             assertThat(observation.getMeta().getProfile()).isEmpty();
         }
@@ -852,10 +882,11 @@ class DirectResourceLoaderTest {
 
             MustHaveEvaluation eval = new MustHaveEvaluation.Fulfilled();
 
-            when(profileMustHaveChecker.evaluateFirst(observation, attributeGroup)).thenReturn(eval);
+            when(profileMustHaveChecker.evaluateFirst(eq(observation), eq(attributeGroup), any())).thenReturn(eval);
 
             var result = directResourceLoader.processPatientAttributeGroups(
                     List.of(attributeGroup),
+                    byId(List.of(attributeGroup)),
                     batchWithConsent,
                     safeSet
             );
@@ -868,7 +899,7 @@ class DirectResourceLoaderTest {
                         assertThat(processedBatch.get("1").bundle().cache())
                                 .isEqualTo(Map.of(
                                         ExtractionId.fromRelativeUrl("Observation/xyz"),
-                                        Optional.of(observation)
+                                        Optional.of(new StoredResource.Live(observation))
                                 ));
 
                         assertThat(processedBatch.get("1").bundle().getValidResourceGroups())

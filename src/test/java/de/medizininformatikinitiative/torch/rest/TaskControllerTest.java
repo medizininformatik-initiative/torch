@@ -55,7 +55,7 @@ class TaskControllerTest {
             true,
             false,
             true, // enableEncounterShift
-            7 // encounterShiftMaxDays
+            7, null // encounterShiftMaxDays
     );
 
     @Mock

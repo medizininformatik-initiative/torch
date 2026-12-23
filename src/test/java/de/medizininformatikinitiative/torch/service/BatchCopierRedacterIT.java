@@ -391,7 +391,7 @@ class BatchCopierRedacterIT {
             ExtractionResourceBundle result = batchCopierRedacter.transformBundle(ExtractionResourceBundle.of(bundle), attributeGroupMap, BatchExclusions.empty(), new RedactionIssues());
 
             assertThat(result.cache()).hasSize(1);
-            String actualJson = parser.setPrettyPrint(true).encodeResourceToString(result.markMissing(ExtractionId.fromRelativeUrl("Condition/2")).get());
+            String actualJson = parser.setPrettyPrint(true).encodeResourceToString(result.getResource(ExtractionId.fromRelativeUrl("Condition/2")).get());
             String expectedJson = parser.setPrettyPrint(true).encodeResourceToString(expectedResult);
 
 
@@ -414,7 +414,7 @@ class BatchCopierRedacterIT {
             ExtractionResourceBundle result = batchCopierRedacter.transformBundle(ExtractionResourceBundle.of(bundle), attributeGroupMap, BatchExclusions.empty(), new RedactionIssues());
 
             assertThat(result.cache()).hasSize(1);
-            String actualJson = parser.setPrettyPrint(true).encodeResourceToString(result.markMissing(ExtractionId.fromRelativeUrl("Encounter/encounter1")).get());
+            String actualJson = parser.setPrettyPrint(true).encodeResourceToString(result.getResource(ExtractionId.fromRelativeUrl("Encounter/encounter1")).get());
             String expectedJson = parser.setPrettyPrint(true).encodeResourceToString(expectedResult);
 
             assertThat(actualJson).isEqualTo(expectedJson);
@@ -436,7 +436,7 @@ class BatchCopierRedacterIT {
             ExtractionResourceBundle result = batchCopierRedacter.transformBundle(ExtractionResourceBundle.of(bundle), attributeGroupMap, BatchExclusions.empty(), new RedactionIssues());
 
             assertThat(result.cache()).hasSize(1);
-            String actualJson = parser.setPrettyPrint(true).encodeResourceToString(result.markMissing(ExtractionId.fromRelativeUrl("Condition/2")).get());
+            String actualJson = parser.setPrettyPrint(true).encodeResourceToString(result.getResource(ExtractionId.fromRelativeUrl("Condition/2")).get());
             String expectedJson = parser.setPrettyPrint(true).encodeResourceToString(expectedResult);
 
             assertThat(actualJson).isEqualTo(expectedJson);
@@ -456,7 +456,7 @@ class BatchCopierRedacterIT {
             // THEN
             assertThat(result.cache()).hasSize(1);
 
-            Encounter out = (Encounter) result.markMissing(ExtractionId.fromRelativeUrl("Encounter/encounterDar")).orElseThrow();
+            Encounter out = (Encounter) result.getResource(ExtractionId.fromRelativeUrl("Encounter/encounterDar")).orElseThrow();
 
             assertThat(out.hasClass_()).isTrue();
             assertThat(out.getClass_().hasExtension()).isTrue();
@@ -505,7 +505,7 @@ class BatchCopierRedacterIT {
                     ExtractionResourceBundle.of(bundle), Map.of("Patient1", group), BatchExclusions.empty(), new RedactionIssues());
 
             assertThat(result.cache()).hasSize(1);
-            Patient out = (Patient) result.markMissing(ExtractionId.fromRelativeUrl("Patient/p1")).orElseThrow();
+            Patient out = (Patient) result.getResource(ExtractionId.fromRelativeUrl("Patient/p1")).orElseThrow();
             assertThat(out.getAddress()).hasSize(1);
             assertThat(out.getAddressFirstRep().getPostalCode()).isEqualTo("10178");
         }
@@ -555,7 +555,7 @@ class BatchCopierRedacterIT {
                     ExtractionResourceBundle.of(bundle), Map.of("Encounter1", group), BatchExclusions.empty(), new RedactionIssues());
 
             assertThat(result.cache()).hasSize(1);
-            Encounter out = (Encounter) result.markMissing(ExtractionId.fromRelativeUrl("Encounter/enc-discharge")).orElseThrow();
+            Encounter out = (Encounter) result.getResource(ExtractionId.fromRelativeUrl("Encounter/enc-discharge")).orElseThrow();
             String actualJson = parser.setPrettyPrint(true).encodeResourceToString(out);
 
             // Regression for #1136: an unmatched sub-element must leave the whole container absent,
@@ -607,7 +607,7 @@ class BatchCopierRedacterIT {
                     ExtractionResourceBundle.of(bundle), Map.of("Encounter1", group), BatchExclusions.empty(), new RedactionIssues());
 
             assertThat(result.cache()).hasSize(1);
-            Encounter out = (Encounter) result.markMissing(ExtractionId.fromRelativeUrl("Encounter/enc-discharge-2")).orElseThrow();
+            Encounter out = (Encounter) result.getResource(ExtractionId.fromRelativeUrl("Encounter/enc-discharge-2")).orElseThrow();
             String actualJson = parser.setPrettyPrint(true).encodeResourceToString(out);
 
             // Regression for #1138: redaction must not strip a composite extension's own nested
@@ -655,7 +655,7 @@ class BatchCopierRedacterIT {
                     ExtractionResourceBundle.of(bundle), Map.of("Encounter1", group), BatchExclusions.empty(), new RedactionIssues());
 
             assertThat(result.cache()).hasSize(1);
-            Encounter out = (Encounter) result.markMissing(ExtractionId.fromRelativeUrl("Encounter/enc-discharge-3")).orElseThrow();
+            Encounter out = (Encounter) result.getResource(ExtractionId.fromRelativeUrl("Encounter/enc-discharge-3")).orElseThrow();
             String actualJson = parser.setPrettyPrint(true).encodeResourceToString(out);
 
             // Regression for #1138: a url-only extension (no value, no children) is invisible to HAPI's
@@ -710,7 +710,7 @@ class BatchCopierRedacterIT {
                     ExtractionResourceBundle.of(bundle), Map.of("Encounter1", group), BatchExclusions.empty(), new RedactionIssues());
 
             assertThat(result.cache()).hasSize(1);
-            Encounter out = (Encounter) result.markMissing(ExtractionId.fromRelativeUrl("Encounter/enc-admission")).orElseThrow();
+            Encounter out = (Encounter) result.getResource(ExtractionId.fromRelativeUrl("Encounter/enc-admission")).orElseThrow();
             String actualJson = parser.setPrettyPrint(true).encodeResourceToString(out);
 
             // The recognized sub-extension survives, but the genuinely unknown one must still be stripped:
@@ -734,7 +734,7 @@ class BatchCopierRedacterIT {
                 ExtractionResourceBundle resultBundle = batchCopierRedacter.transformBundle(ExtractionResourceBundle.of(bundle), attributeGroupMap, BatchExclusions.empty(), "PatientBundle", new RedactionIssues());
 
                 assertThat(resultBundle.cache()).hasSize(1);
-                String actualJson = parser.setPrettyPrint(true).encodeResourceToString(resultBundle.markMissing(ExtractionId.fromRelativeUrl("Condition/2")).get());
+                String actualJson = parser.setPrettyPrint(true).encodeResourceToString(resultBundle.getResource(ExtractionId.fromRelativeUrl("Condition/2")).get());
                 String expectedJson = parser.setPrettyPrint(true).encodeResourceToString(expectedResult);
 
 

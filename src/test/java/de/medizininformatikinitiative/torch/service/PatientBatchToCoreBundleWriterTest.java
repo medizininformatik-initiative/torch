@@ -1,5 +1,6 @@
 package de.medizininformatikinitiative.torch.service;
 
+import de.medizininformatikinitiative.torch.model.management.StoredResource;
 import de.medizininformatikinitiative.torch.management.CompartmentManager;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttribute;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
@@ -111,8 +112,8 @@ class PatientBatchToCoreBundleWriterTest {
             Medication mRes = new Medication();
             mRes.setId(medId.toRelativeUrl());
 
-            patientBundle.cache().put(patientId, Optional.of(pRes));
-            patientBundle.cache().put(medId, Optional.of(mRes));
+            patientBundle.cache().put(patientId, Optional.of(new StoredResource.Live(pRes)));
+            patientBundle.cache().put(medId, Optional.of(new StoredResource.Live(mRes)));
 
             // Compartment manager: patient in compartment, medication not
             when(compartmentManager.isInCompartment(patientId)).thenReturn(true);
@@ -126,7 +127,7 @@ class PatientBatchToCoreBundleWriterTest {
             assertThat(core.cache().keySet())
                     .containsExactly(medId);
 
-            assertThat(core.cache().get(medId)).contains(mRes);
+            assertThat(core.cache().get(medId)).contains(new StoredResource.Live(mRes));
         }
 
         @Test
@@ -206,14 +207,14 @@ class PatientBatchToCoreBundleWriterTest {
             ExtractionResourceBundle batchCore = new ExtractionResourceBundle();
             Organization org = new Organization();
             org.setId("Organization/501");
-            batchCore.cache().put(organization, Optional.of(org));
+            batchCore.cache().put(organization, Optional.of(new StoredResource.Live(org)));
 
             writer.mergeSourceCoreBundle(globalCore, batchCore);
 
             assertThat(globalCore.cache().keySet())
                     .containsExactly(organization);
 
-            assertThat(globalCore.cache().get(organization)).contains(org);
+            assertThat(globalCore.cache().get(organization)).contains(new StoredResource.Live(org));
         }
     }
 }
