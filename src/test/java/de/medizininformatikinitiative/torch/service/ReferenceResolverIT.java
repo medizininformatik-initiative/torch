@@ -1,5 +1,6 @@
 package de.medizininformatikinitiative.torch.service;
 
+import de.medizininformatikinitiative.torch.model.management.StoredResource;
 import de.medizininformatikinitiative.torch.Torch;
 import de.medizininformatikinitiative.torch.diagnostics.BatchDiagnostics;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.BatchExclusions;
@@ -158,9 +159,9 @@ public class ReferenceResolverIT {
                     Map.entry(rgFromResource(org_1, LINKED_ORG_GROUP_1), true),
                     Map.entry(rgFromResource(org_2, LINKED_ORG_GROUP_2), true));
             assertThat(resultBundle.cache()).containsOnly(
-                    Map.entry(MED_ID_1, Optional.of(med)),
-                    Map.entry(ORG_ID_1, Optional.of(org_1)),
-                    Map.entry(ORG_ID_2, Optional.of(org_2))
+                    Map.entry(MED_ID_1, Optional.of(new StoredResource.Live(med))),
+                    Map.entry(ORG_ID_1, Optional.of(new StoredResource.Live(org_1))),
+                    Map.entry(ORG_ID_2, Optional.of(new StoredResource.Live(org_2)))
             );
         }
 
@@ -197,8 +198,8 @@ public class ReferenceResolverIT {
                     Map.entry(rgFromResource(med, MED_GROUP), true),
                     Map.entry(rgFromResource(org_1, LINKED_ORG_GROUP_1), true));
             assertThat(resultBundle.cache()).containsOnly(
-                    Map.entry(MED_ID_1, Optional.of(med)),
-                    Map.entry(ORG_ID_1, Optional.of(org_1)));
+                    Map.entry(MED_ID_1, Optional.of(new StoredResource.Live(med))),
+                    Map.entry(ORG_ID_1, Optional.of(new StoredResource.Live(org_1))));
         }
 
         @Test
@@ -237,9 +238,9 @@ public class ReferenceResolverIT {
                     Map.entry(rgFromResource(org_1, LINKED_ORG_GROUP_1), true),
                     Map.entry(rgFromResource(org_2, LINKED_ORG_GROUP_2), false));
             assertThat(resultBundle.cache()).containsOnly(
-                    Map.entry(MED_ID_1, Optional.of(med)),
-                    Map.entry(ORG_ID_1, Optional.of(org_1)),
-                    Map.entry(ORG_ID_2, Optional.of(org_2)) // was fetched but set as invalid
+                    Map.entry(MED_ID_1, Optional.of(new StoredResource.Live(med))),
+                    Map.entry(ORG_ID_1, Optional.of(new StoredResource.Live(org_1))),
+                    Map.entry(ORG_ID_2, Optional.of(new StoredResource.Live(org_2))) // was fetched but set as invalid
             );
         }
 
@@ -448,10 +449,10 @@ public class ReferenceResolverIT {
                     Map.entry(rgFromResource(enc_2, LINKED_GROUP_2), true),
                     Map.entry(rgFromResource(pat, PAT_GROUP), true));
             assertThat(patBundle.cache()).containsOnly(
-                    Map.entry(COND_ID_1, Optional.of(cond)),
-                    Map.entry(ENC_ID_1, Optional.of(enc_1)),
-                    Map.entry(ENC_ID_2, Optional.of(enc_2)),
-                    Map.entry(PAT_ID_1, Optional.of(pat))
+                    Map.entry(COND_ID_1, Optional.of(new StoredResource.Live(cond))),
+                    Map.entry(ENC_ID_1, Optional.of(new StoredResource.Live(enc_1))),
+                    Map.entry(ENC_ID_2, Optional.of(new StoredResource.Live(enc_2))),
+                    Map.entry(PAT_ID_1, Optional.of(new StoredResource.Live(pat)))
             );
         }
 
@@ -536,10 +537,10 @@ public class ReferenceResolverIT {
                     Map.entry(rgFromResource(enc, ENC_GROUP), true),
                     Map.entry(rgFromResource(pat, PAT_GROUP), true));
             assertThat(patBundle.cache()).containsOnly(
-                    Map.entry(COND_ID_1, Optional.of(cond_1)),
-                    Map.entry(COND_ID_2, Optional.of(cond_2)),
-                    Map.entry(ENC_ID_1, Optional.of(enc)),
-                    Map.entry(PAT_ID_1, Optional.of(pat))
+                    Map.entry(COND_ID_1, Optional.of(new StoredResource.Live(cond_1))),
+                    Map.entry(COND_ID_2, Optional.of(new StoredResource.Live(cond_2))),
+                    Map.entry(ENC_ID_1, Optional.of(new StoredResource.Live(enc))),
+                    Map.entry(PAT_ID_1, Optional.of(new StoredResource.Live(pat)))
             );
         }
     }

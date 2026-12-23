@@ -3,12 +3,13 @@ package de.medizininformatikinitiative.torch.util;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.BatchExclusions;
 import de.medizininformatikinitiative.torch.exceptions.MustHaveViolatedException;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttributeGroup;
+import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
 import de.medizininformatikinitiative.torch.model.management.PatientResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ReferenceWrapper;
 import de.medizininformatikinitiative.torch.model.management.ResourceAttribute;
 import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ResourceGroup;
-import org.hl7.fhir.r4.model.Resource;
+import de.medizininformatikinitiative.torch.model.management.StoredResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -21,15 +22,16 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 @Component
 public class ReferenceHandler {
     private static final Logger logger = LoggerFactory.getLogger(ReferenceHandler.class);
-    private final ProfileMustHaveChecker profileMustHaveChecker;
+    private final ResourceClassifier classifier;
 
 
-    public ReferenceHandler(ProfileMustHaveChecker profileMustHaveChecker) {
-        this.profileMustHaveChecker = profileMustHaveChecker;
+    public ReferenceHandler(ResourceClassifier classifier) {
+        this.classifier = classifier;
 
     }
 
@@ -114,16 +116,15 @@ public class ReferenceHandler {
 
         List<ResourceGroup> allValidGroups = referenceWrapper.references()
                 .stream()
-                .map(reference -> {
-                    if (patientBundle != null && patientBundle.contains(reference)) {
-                        return patientBundle.get(reference);
-                    } else {
-                        return coreBundle.get(reference);
+                .flatMap(reference -> {
+                    ResourceBundle holder = patientBundle != null && patientBundle.contains(reference)
+                            ? patientBundle.bundle() : coreBundle;
+                    Optional<StoredResource> resource = holder.get(reference);
+                    if (resource == null || resource.isEmpty()) {
+                        return Stream.empty();
                     }
+                    return collectValidGroups(referenceWrapper, groupMap, reference, resource.get(), holder, processingBundleForParent).stream();
                 })
-                .filter(Objects::nonNull)
-                .filter(Optional::isPresent)
-                .flatMap(resource -> collectValidGroups(referenceWrapper, groupMap, resource.get(), processingBundleForParent).stream())
                 .toList();
 
         // Now run your must-have validation and wrap in Flux
@@ -137,19 +138,19 @@ public class ReferenceHandler {
      * If resourceGroups not assigned yet, executes filter, musthave (Without References) and profile checks.
      *
      * @param groupMap                  known attribute groups
+     * @param id                        ID of the resource to be checked
      * @param resource                  Resource to be checked
+     * @param holder                    bundle holding the resource
      * @param processingBundleForParent bundle that is currently processed
      * @return ResourceGroup if previously unknown and assignable to the group.
      */
-    private List<ResourceGroup> collectValidGroups(ReferenceWrapper referenceWrapper, Map<String, AnnotatedAttributeGroup> groupMap, Resource resource, ResourceBundle processingBundleForParent) {
+    private List<ResourceGroup> collectValidGroups(ReferenceWrapper referenceWrapper, Map<String, AnnotatedAttributeGroup> groupMap, ExtractionId id, StoredResource resource, ResourceBundle holder, ResourceBundle processingBundleForParent) {
         return referenceWrapper.refAttribute().linkedGroups().stream()
                 .map(linkedGroupID -> {
-                    ResourceGroup resourceGroup = new ResourceGroup(ResourceUtils.getRelativeURL(resource), linkedGroupID);
+                    ResourceGroup resourceGroup = new ResourceGroup(id, linkedGroupID);
                     Boolean isValid = processingBundleForParent.isValidResourceGroup(resourceGroup);
                     if (isValid == null) {
-                        AnnotatedAttributeGroup group = groupMap.get(linkedGroupID);
-                        boolean fulfilled = profileMustHaveChecker.fulfilled(resource, group);
-                        isValid = fulfilled;
+                        isValid = classifier.classification(holder, id, resource, groupMap).group(linkedGroupID).mustHave().fulfilled();
                         processingBundleForParent.addResourceGroupValidity(resourceGroup, isValid);
                     }
                     return isValid ? resourceGroup : null;

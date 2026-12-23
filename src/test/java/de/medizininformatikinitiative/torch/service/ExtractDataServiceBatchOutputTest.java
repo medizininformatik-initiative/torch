@@ -122,7 +122,7 @@ class ExtractDataServiceBatchOutputTest {
         PatientBatchWithConsent batch = new PatientBatchWithConsent(
                 Stream.of(bundles).collect(Collectors.toMap(PatientResourceBundle::patientId, b -> b)),
                 batchId, selection.batch().diagnostics());
-        when(directResourceLoader.directLoadPatientCompartment(anyList(), any())).thenReturn(Mono.just(batch));
+        when(directResourceLoader.directLoadPatientCompartment(anyList(), anyMap(), any())).thenReturn(Mono.just(batch));
         when(referenceResolver.resolvePatientBatch(any(), anyMap())).thenReturn(Mono.just(batch));
         when(cascadingDelete.handlePatientBatch(any(), anyMap())).thenReturn(batch);
     }

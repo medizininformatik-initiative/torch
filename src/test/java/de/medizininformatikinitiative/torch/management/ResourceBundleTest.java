@@ -1,5 +1,6 @@
 package de.medizininformatikinitiative.torch.management;
 
+import de.medizininformatikinitiative.torch.model.management.StoredResource;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttribute;
 import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
 import de.medizininformatikinitiative.torch.model.management.ResourceAttribute;
@@ -83,7 +84,7 @@ class ResourceBundleTest {
 
             assertThat(result).isTrue();
             assertThat(bundle.cache()).containsKey(id);
-            assertThat(bundle.get(id)).isEqualTo(Optional.of(patient1));
+            assertThat(bundle.get(id)).isEqualTo(Optional.of(new StoredResource.Live(patient1)));
 
             // groups from wrapper1: group1, group2
             assertThat(bundle.getValidResourceGroups())
@@ -110,7 +111,7 @@ class ResourceBundleTest {
             bundle.put(wrapper1Mod);  // group3
 
             // resource still there
-            assertThat(bundle.get(id)).isEqualTo(Optional.of(patient1));
+            assertThat(bundle.get(id)).isEqualTo(Optional.of(new StoredResource.Live(patient1)));
 
             // all groups should be present (union semantics)
             assertThat(bundle.getValidResourceGroups())
@@ -128,7 +129,7 @@ class ResourceBundleTest {
             assertThat(result).isTrue();
 
             ExtractionId id2 = ResourceUtils.getRelativeURL(patient2);
-            assertThat(bundle.get(id2)).isEqualTo(Optional.of(patient2));
+            assertThat(bundle.get(id2)).isEqualTo(Optional.of(new StoredResource.Live(patient2)));
             assertThat(bundle.getValidResourceGroups()).contains(new ResourceGroup(id2, "group1"));
         }
 
@@ -166,7 +167,7 @@ class ResourceBundleTest {
 
             var result = cache.get(id);
 
-            assertThat(result).isEqualTo(Optional.of(patient1));
+            assertThat(result).isEqualTo(Optional.of(new StoredResource.Live(patient1)));
         }
 
         @Test

@@ -16,8 +16,9 @@ import de.medizininformatikinitiative.torch.model.fhir.Query;
 import de.medizininformatikinitiative.torch.model.management.PatientBatch;
 import de.medizininformatikinitiative.torch.model.management.PatientResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
+import de.medizininformatikinitiative.torch.model.management.ResourceStorage;
 import de.medizininformatikinitiative.torch.model.mapping.DseMappingTreeBase;
-import de.medizininformatikinitiative.torch.util.ProfileMustHaveChecker;
+import de.medizininformatikinitiative.torch.util.ResourceClassifier;
 import de.medizininformatikinitiative.torch.util.ResourceUtils;
 import org.hl7.fhir.r4.model.DomainResource;
 import org.hl7.fhir.r4.model.Patient;
@@ -49,46 +50,52 @@ public class DirectResourceLoader {
     private final DataStore dataStore;
     private final ConsentValidator consentValidator;
     private final DseMappingTreeBase dseMappingTreeBase;
-    private final ProfileMustHaveChecker profileMustHaveChecker;
+    private final ResourceClassifier classifier;
+    private final ResourceStorage storage;
     private final PatientLinkResolver patientLinkResolver;
 
     @Autowired
     public DirectResourceLoader(DataStore dataStore,
                                 DseMappingTreeBase dseMappingTreeBase,
-                                ProfileMustHaveChecker profileMustHaveChecker,
+                                ResourceClassifier classifier,
                                 ConsentValidator validator,
-                                PatientLinkResolver patientLinkResolver) {
+                                PatientLinkResolver patientLinkResolver,
+                                ResourceStorage storage) {
         this.dataStore = requireNonNull(dataStore);
         this.patientLinkResolver = requireNonNull(patientLinkResolver);
         this.consentValidator = requireNonNull(validator);
         this.dseMappingTreeBase = requireNonNull(dseMappingTreeBase);
-        this.profileMustHaveChecker = requireNonNull(profileMustHaveChecker);
+        this.classifier = requireNonNull(classifier);
+        this.storage = requireNonNull(storage);
     }
 
     /**
      * Extracts resources grouped by Patient ID for a given batch.
      *
      * @param attributeGroups CRTDL to be applied on batch
+     * @param groupMap        all attribute groups of the CRTDL by ID, to classify the loaded resources against
      * @param batch           Batch of Patient IDs
      * @return Mono containing processed PatientBatchWithConsent
      */
     public Mono<PatientBatchWithConsent> directLoadPatientCompartment(
             List<AnnotatedAttributeGroup> attributeGroups,
+            Map<String, AnnotatedAttributeGroup> groupMap,
             PatientBatchWithConsent batch) {
 
         logger.trace("Starting collectResourcesByPatientReference");
         logger.trace("Patients Received: {}", batch);
 
-        return processBatchWithConsent(attributeGroups, batch);
+        return processBatchWithConsent(attributeGroups, groupMap, batch);
     }
 
     private Mono<PatientBatchWithConsent> processBatchWithConsent(
             List<AnnotatedAttributeGroup> attributeGroups,
+            Map<String, AnnotatedAttributeGroup> groupMap,
             PatientBatchWithConsent patientBatchWithConsent) {
 
         Set<String> safeSet = new ConcurrentSkipListSet<>(patientBatchWithConsent.patientBatch().ids());
 
-        return processPatientAttributeGroups(attributeGroups, patientBatchWithConsent, safeSet)
+        return processPatientAttributeGroups(attributeGroups, groupMap, patientBatchWithConsent, safeSet)
                 .doOnNext(__ -> {
                     logger.debug("{} out of {} patients passed checks",
                             safeSet.size(),
@@ -151,6 +158,7 @@ public class DirectResourceLoader {
 
     public Mono<PatientBatchWithConsent> processPatientAttributeGroups(
             List<AnnotatedAttributeGroup> groups,
+            Map<String, AnnotatedAttributeGroup> groupMap,
             PatientBatchWithConsent batch,
             Set<String> safeSet) {
 
@@ -158,21 +166,23 @@ public class DirectResourceLoader {
                 groups.size(), batch.patientBatch().ids().size());
 
         return Flux.fromIterable(groups)
-                .concatMap(group -> processPatientSingleAttributeGroup(group, batch, safeSet))
+                .concatMap(group -> processPatientSingleAttributeGroup(group, groupMap, batch, safeSet))
                 .then().thenReturn(batch);
     }
 
     public Mono<ResourceBundle> processCoreAttributeGroups(
             List<AnnotatedAttributeGroup> attributeGroups,
+            Map<String, AnnotatedAttributeGroup> groupMap,
             ResourceBundle coreResourceBundle,
             BatchExclusions batchExclusions) {
 
         return Flux.fromIterable(attributeGroups)
-                .concatMap(group -> processCoreAttributeGroup(group, coreResourceBundle, batchExclusions))
+                .concatMap(group -> processCoreAttributeGroup(group, groupMap, coreResourceBundle, batchExclusions))
                 .then().thenReturn(coreResourceBundle);
     }
 
     public Mono<Void> processCoreAttributeGroup(AnnotatedAttributeGroup group,
+                                                Map<String, AnnotatedAttributeGroup> groupMap,
                                                 ResourceBundle resourceBundle,
                                                 BatchExclusions batchExclusions) {
         logger.debug("Process core attribute group {}...", group.id());
@@ -182,7 +192,7 @@ public class DirectResourceLoader {
         return groupQueries(group)
                 .flatMap(query -> dataStore.search(query, DomainResource.class), 1)
                 .flatMap(resource -> {
-                    MustHaveEvaluation eval = profileMustHaveChecker.evaluateFirst(resource, group);
+                    MustHaveEvaluation eval = classifier.classification(resourceBundle, resource, groupMap).group(group.id()).mustHave();
                     boolean valid = eval instanceof MustHaveEvaluation.Fulfilled;
 
                     if (valid) {
@@ -192,7 +202,7 @@ public class DirectResourceLoader {
                                 ResourceUtils.getRelativeURL(resource).toRelativeUrl(), v.firstViolated().attributeRef());
                     }
 
-                    resourceBundle.put(resource, group.id(), valid);
+                    resourceBundle.put(resource, storage, group.id(), valid);
                     return Mono.empty();
                 })
                 .then(Mono.defer(() -> {
@@ -256,12 +266,14 @@ public class DirectResourceLoader {
     /**
      * Fetches all resources for a single attribute group in a batch and adds them to the patient bundles.
      *
-     * @param group   Annotated Attribute Group to be processed
-     * @param batch   patient batch containing the PatientResourceBundles to be filled
-     * @param safeSet patients that have survived must-have checks so far
+     * @param group    Annotated Attribute Group to be processed
+     * @param groupMap all attribute groups of the CRTDL by ID, to classify the loaded resources against
+     * @param batch    patient batch containing the PatientResourceBundles to be filled
+     * @param safeSet  patients that have survived must-have checks so far
      * @return Patient batch containing a bundle per Patient Resource
      */
     private Mono<PatientBatchWithConsent> processPatientSingleAttributeGroup(AnnotatedAttributeGroup group,
+                                                                             Map<String, AnnotatedAttributeGroup> groupMap,
                                                                              PatientBatchWithConsent batch,
                                                                              Set<String> safeSet) {
         logger.debug("Process patient attribute group {}...", group.id());
@@ -302,20 +314,20 @@ public class DirectResourceLoader {
                 .doOnNext(tuple -> {
                     PatientResourceBundle bundle = mutableBundles.get(tuple.patientId);
 
-                    MustHaveEvaluation eval = profileMustHaveChecker.evaluateFirst(tuple.resource, group);
+                    MustHaveEvaluation eval = classifier.classification(bundle.bundle(), tuple.resource, groupMap).group(group.id()).mustHave();
 
                     // Not applicable (profile mismatch etc.) -> not counted as must-have failure
                     if (eval instanceof MustHaveEvaluation.NotApplicable) {
-                        bundle.put(tuple.resource, group.id(), false);
+                        bundle.bundle().put(tuple.resource, storage, group.id(), false);
                         return;
                     }
 
                     if (eval instanceof MustHaveEvaluation.Fulfilled) {
                         safeGroup.add(tuple.patientId);
-                        bundle.put(tuple.resource, group.id(), true);
+                        bundle.bundle().put(tuple.resource, storage, group.id(), true);
                     } else if (eval instanceof MustHaveEvaluation.Violated v) {
                         counts.get(tuple.patientId).mustHaveViolated++;
-                        bundle.put(tuple.resource, group.id(), false);
+                        bundle.bundle().put(tuple.resource, storage, group.id(), false);
                         batch.batchExclusions().addMustHaveExclusion(group.id(),
                                 ResourceUtils.getRelativeURL(tuple.resource).toRelativeUrl(), v.firstViolated().attributeRef(),
                                 tuple.patientId);

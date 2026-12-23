@@ -1,5 +1,6 @@
 package de.medizininformatikinitiative.torch.service;
 
+import de.medizininformatikinitiative.torch.model.management.StoredResource;
 import ca.uhn.fhir.context.FhirContext;
 import de.medizininformatikinitiative.torch.TargetClassCreationException;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.BatchExclusions;
@@ -84,8 +85,8 @@ class BatchCopierRedacterTest {
                         Map.of() // no references needed for this test
                 )
         );
-        ConcurrentHashMap<ExtractionId, Optional<Resource>> cache = new ConcurrentHashMap<>();
-        cache.put(ExtractionId.fromRelativeUrl("Patient/dummy"), Optional.of(resource));
+        ConcurrentHashMap<ExtractionId, Optional<StoredResource>> cache = new ConcurrentHashMap<>();
+        cache.put(ExtractionId.fromRelativeUrl("Patient/dummy"), Optional.of(new StoredResource.Live(resource)));
 
         extractionBundle = new ExtractionResourceBundle(new ConcurrentHashMap<>(infoMap), cache);
 

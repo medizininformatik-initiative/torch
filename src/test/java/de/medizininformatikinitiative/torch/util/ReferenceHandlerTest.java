@@ -1,5 +1,6 @@
 package de.medizininformatikinitiative.torch.util;
 
+import de.medizininformatikinitiative.torch.diagnostics.MustHaveEvaluation;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.BatchExclusions;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.ResourceExclusionEvent;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.ResourceExclusionReason;
@@ -25,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
@@ -34,6 +37,9 @@ class ReferenceHandlerTest {
     @Mock
     private ProfileMustHaveChecker profileMustHaveChecker;
 
+    @Mock
+    private ReferenceExtractor referenceExtractor;
+
     private ReferenceHandler referenceHandler;
 
     static final ExtractionId OBS_ID = ExtractionId.fromRelativeUrl("Observation/obs1");
@@ -41,7 +47,7 @@ class ReferenceHandlerTest {
 
     @BeforeEach
     void setUp() {
-        referenceHandler = new ReferenceHandler(profileMustHaveChecker);
+        referenceHandler = new ReferenceHandler(new ResourceClassifier(profileMustHaveChecker, referenceExtractor));
     }
 
     @Nested
@@ -78,7 +84,7 @@ class ReferenceHandlerTest {
             var coreBundle = new ResourceBundle();
             coreBundle.put(med);
             var group = new AnnotatedAttributeGroup("grp", "Medication", "http://profile", List.of(), List.of());
-            when(profileMustHaveChecker.fulfilled(med, group)).thenReturn(true);
+            when(profileMustHaveChecker.evaluateFirst(eq(med), eq(group), any())).thenReturn(new MustHaveEvaluation.Fulfilled());
 
             StepVerifier.create(referenceHandler.handleReferenceAttribute(wrapper, null, coreBundle, Map.of("grp", group)))
                     .assertNext(list -> assertThat(list).hasSize(1))
@@ -96,7 +102,7 @@ class ReferenceHandlerTest {
             patientBundle.put(obs);
             var coreBundle = new ResourceBundle();
             var group = new AnnotatedAttributeGroup("grp", "Observation", "http://profile", List.of(), List.of());
-            when(profileMustHaveChecker.fulfilled(obs, group)).thenReturn(true);
+            when(profileMustHaveChecker.evaluateFirst(eq(obs), eq(group), any())).thenReturn(new MustHaveEvaluation.Fulfilled());
 
             StepVerifier.create(referenceHandler.handleReferenceAttribute(wrapper, patientBundle, coreBundle, Map.of("grp", group)))
                     .assertNext(list -> assertThat(list).hasSize(1))
@@ -112,7 +118,7 @@ class ReferenceHandlerTest {
             var coreBundle = new ResourceBundle();
             coreBundle.put(med);
             var group = new AnnotatedAttributeGroup("grp", "Medication", "http://profile", List.of(), List.of());
-            when(profileMustHaveChecker.fulfilled(med, group)).thenReturn(false);
+            when(profileMustHaveChecker.evaluateFirst(eq(med), eq(group), any())).thenReturn(new MustHaveEvaluation.NotApplicable());
 
             StepVerifier.create(referenceHandler.handleReferenceAttribute(wrapper, null, coreBundle, Map.of("grp", group)))
                     .assertNext(list -> assertThat(list).isEmpty())
@@ -181,7 +187,7 @@ class ReferenceHandlerTest {
             var coreBundle = new ResourceBundle();
             coreBundle.put(med);
             var group = new AnnotatedAttributeGroup("grp", "Medication", "http://profile", List.of(), List.of());
-            when(profileMustHaveChecker.fulfilled(med, group)).thenReturn(true);
+            when(profileMustHaveChecker.evaluateFirst(eq(med), eq(group), any())).thenReturn(new MustHaveEvaluation.Fulfilled());
 
             StepVerifier.create(referenceHandler.handleReferences(
                             List.of(wrapper), null, coreBundle, Map.of("grp", group), Set.of(), BatchExclusions.empty()))
@@ -198,7 +204,7 @@ class ReferenceHandlerTest {
             var coreBundle = new ResourceBundle();
             coreBundle.put(med);
             var group = new AnnotatedAttributeGroup("grp", "Medication", "http://profile", List.of(), List.of());
-            when(profileMustHaveChecker.fulfilled(med, group)).thenReturn(true);
+            when(profileMustHaveChecker.evaluateFirst(eq(med), eq(group), any())).thenReturn(new MustHaveEvaluation.Fulfilled());
             var knownGroup = new ResourceGroup(MED_ID, "grp");
 
             StepVerifier.create(referenceHandler.handleReferences(
@@ -229,7 +235,7 @@ class ReferenceHandlerTest {
             var coreBundle = new ResourceBundle();
             coreBundle.put(med);
             var group = new AnnotatedAttributeGroup("grp", "Medication", "http://profile", List.of(), List.of());
-            when(profileMustHaveChecker.fulfilled(med, group)).thenReturn(false);
+            when(profileMustHaveChecker.evaluateFirst(eq(med), eq(group), any())).thenReturn(new MustHaveEvaluation.NotApplicable());
             var batchExclusions = BatchExclusions.empty();
 
             StepVerifier.create(referenceHandler.handleReferences(
@@ -251,7 +257,7 @@ class ReferenceHandlerTest {
             patientBundle.put(med);
             var coreBundle = new ResourceBundle();
             var group = new AnnotatedAttributeGroup("grp", "Medication", "http://profile", List.of(), List.of());
-            when(profileMustHaveChecker.fulfilled(med, group)).thenReturn(false);
+            when(profileMustHaveChecker.evaluateFirst(eq(med), eq(group), any())).thenReturn(new MustHaveEvaluation.NotApplicable());
             var batchExclusions = BatchExclusions.empty();
 
             StepVerifier.create(referenceHandler.handleReferences(

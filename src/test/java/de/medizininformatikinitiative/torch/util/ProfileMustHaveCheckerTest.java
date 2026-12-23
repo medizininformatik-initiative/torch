@@ -51,7 +51,7 @@ class ProfileMustHaveCheckerTest {
         AnnotatedAttributeGroup group = new AnnotatedAttributeGroup("Test", "Observation", "Test", List.of(effective), List.of());
         ProfileMustHaveChecker checker = new ProfileMustHaveChecker(integrationTestSetup.fhirContext());
 
-        assertThat(checker.fulfilled(validObservation, group)).isTrue();
+        assertThat(checker.evaluateFirst(validObservation, group).fulfilled()).isTrue();
     }
 
     @Test
@@ -59,7 +59,7 @@ class ProfileMustHaveCheckerTest {
 
         ProfileMustHaveChecker checker = new ProfileMustHaveChecker(integrationTestSetup.fhirContext());
 
-        assertThat(checker.fulfilled((Resource) validObservation, null)).isFalse();
+        assertThat(checker.evaluateFirst(validObservation, null).fulfilled()).isFalse();
     }
 
     @Test
@@ -68,7 +68,7 @@ class ProfileMustHaveCheckerTest {
         AnnotatedAttributeGroup group = new AnnotatedAttributeGroup("Test", "Observation", "Test", List.of(effective), List.of());
         ProfileMustHaveChecker checker = new ProfileMustHaveChecker(integrationTestSetup.fhirContext());
 
-        assertThat(checker.fulfilled(validObservation, group)).isTrue();
+        assertThat(checker.evaluateFirst(validObservation, group).fulfilled()).isTrue();
     }
 
     @Test
@@ -80,7 +80,7 @@ class ProfileMustHaveCheckerTest {
         AnnotatedAttributeGroup group = new AnnotatedAttributeGroup("Test", "Observation", "Test", List.of(effective, effective2), List.of());
         ProfileMustHaveChecker checker = new ProfileMustHaveChecker(integrationTestSetup.fhirContext());
 
-        assertThat(checker.fulfilled(observation, group)).isFalse();
+        assertThat(checker.evaluateFirst(observation, group).fulfilled()).isFalse();
     }
 
     @Test
@@ -89,7 +89,7 @@ class ProfileMustHaveCheckerTest {
         AnnotatedAttributeGroup group = new AnnotatedAttributeGroup("Test", "Observation", "Test", List.of(), List.of());
         ProfileMustHaveChecker checker = new ProfileMustHaveChecker(integrationTestSetup.fhirContext());
 
-        assertThat(checker.fulfilled(observation, group)).isFalse();
+        assertThat(checker.evaluateFirst(observation, group).fulfilled()).isFalse();
     }
 
     @Test
@@ -98,7 +98,7 @@ class ProfileMustHaveCheckerTest {
         AnnotatedAttributeGroup group = new AnnotatedAttributeGroup("Test", "Observation", "Test", List.of(), List.of());
         ProfileMustHaveChecker checker = new ProfileMustHaveChecker(integrationTestSetup.fhirContext());
 
-        assertThat(checker.fulfilled(patient, group)).isTrue();
+        assertThat(checker.evaluateFirst(patient, group).fulfilled()).isTrue();
     }
 
 
@@ -109,7 +109,7 @@ class ProfileMustHaveCheckerTest {
         AnnotatedAttributeGroup group = new AnnotatedAttributeGroup("Test", "Observation", "Test", List.of(), List.of());
         ProfileMustHaveChecker checker = new ProfileMustHaveChecker(integrationTestSetup.fhirContext());
 
-        assertThat(checker.fulfilled(observation, group)).isFalse();
+        assertThat(checker.evaluateFirst(observation, group).fulfilled()).isFalse();
     }
 
     @Test
@@ -119,7 +119,7 @@ class ProfileMustHaveCheckerTest {
         AnnotatedAttributeGroup group = new AnnotatedAttributeGroup("Test", "Observation", "Test", List.of(), List.of());
         ProfileMustHaveChecker checker = new ProfileMustHaveChecker(integrationTestSetup.fhirContext());
 
-        assertThat(checker.fulfilled(observation, group)).isFalse();
+        assertThat(checker.evaluateFirst(observation, group).fulfilled()).isFalse();
     }
 
 
@@ -128,7 +128,7 @@ class ProfileMustHaveCheckerTest {
         AnnotatedAttributeGroup group = new AnnotatedAttributeGroup("Test", "Observation", "Test", List.of(), List.of()); // Empty attributes
         ProfileMustHaveChecker checker = new ProfileMustHaveChecker(integrationTestSetup.fhirContext());
 
-        assertThat(checker.fulfilled(validObservation, group)).isTrue();
+        assertThat(checker.evaluateFirst(validObservation, group).fulfilled()).isTrue();
     }
 
     @Test
@@ -136,7 +136,7 @@ class ProfileMustHaveCheckerTest {
         AnnotatedAttributeGroup group = new AnnotatedAttributeGroup("Test", "Observation", "Test", List.of(), List.of());
         ProfileMustHaveChecker checker = new ProfileMustHaveChecker(integrationTestSetup.fhirContext());
 
-        assertThat(checker.fulfilled(null, group)).isFalse(); // Null resource should return false
+        assertThat(checker.evaluateFirst(null, group).fulfilled()).isFalse(); // Null resource should return false
     }
 
     @Test

@@ -1,7 +1,6 @@
 package de.medizininformatikinitiative.torch.service;
 
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.BatchExclusions;
-import de.medizininformatikinitiative.torch.exceptions.MustHaveViolatedException;
 import de.medizininformatikinitiative.torch.management.CompartmentManager;
 import de.medizininformatikinitiative.torch.model.consent.PatientBatchWithConsent;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttributeGroup;
@@ -9,9 +8,11 @@ import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
 import de.medizininformatikinitiative.torch.model.management.PatientResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ReferenceWrapper;
 import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
+import de.medizininformatikinitiative.torch.model.management.ResourceClassification;
 import de.medizininformatikinitiative.torch.model.management.ResourceGroup;
-import de.medizininformatikinitiative.torch.util.ReferenceExtractor;
+import de.medizininformatikinitiative.torch.model.management.StoredResource;
 import de.medizininformatikinitiative.torch.util.ReferenceHandler;
+import de.medizininformatikinitiative.torch.util.ResourceClassifier;
 import de.medizininformatikinitiative.torch.util.ResourceUtils;
 import org.hl7.fhir.r4.model.Resource;
 import org.slf4j.Logger;
@@ -42,7 +43,7 @@ import java.util.stream.Stream;
 public class ReferenceResolver {
     private static final Logger logger = LoggerFactory.getLogger(ReferenceResolver.class);
 
-    private final ReferenceExtractor referenceExtractor;
+    private final ResourceClassifier classifier;
     private final CompartmentManager compartmentManager;
     private final ReferenceHandler referenceHandler;
     private final ReferenceBundleLoader bundleLoader;
@@ -52,12 +53,12 @@ public class ReferenceResolver {
      *
      * @param compartmentManager for deciding if Resources are in the
      * @param referenceHandler   for handling extracted references
-     * @param referenceExtractor for extracting references from cache or loading them from server
+     * @param classifier         for the references of the resources in the processed Bundles
      * @param bundleLoader       for fetching Resources into the processed Bundles
      */
     public ReferenceResolver(CompartmentManager compartmentManager,
-                             ReferenceHandler referenceHandler, ReferenceExtractor referenceExtractor, ReferenceBundleLoader bundleLoader) {
-        this.referenceExtractor = referenceExtractor;
+                             ReferenceHandler referenceHandler, ResourceClassifier classifier, ReferenceBundleLoader bundleLoader) {
+        this.classifier = classifier;
         this.compartmentManager = compartmentManager;
         this.referenceHandler = referenceHandler;
         this.bundleLoader = bundleLoader;
@@ -134,7 +135,7 @@ public class ReferenceResolver {
             var unknownRefs = getRefsFromWrappers(unknownWrappers, groupMap.get(linkedGroupID));
 
             return bundleLoader.fetchUnknownResources(unknownRefs, linkedGroupID, groupMap)
-                    .map(fetchedResources -> cacheNewCoreResources(fetchedResources, coreBundle))
+                    .map(fetchedResources -> cacheNewCoreResources(fetchedResources, coreBundle, groupMap))
                     .map(fetchedResources -> setUnloadedAsInvalidCore(fetchedResources, unknownRefs, linkedGroupID, coreBundle, batchExclusions))
                     .doOnNext(this::logMissingRefs);
         }).thenMany(Flux.fromIterable(refsPerRG.entrySet()).concatMap(refsOfRg ->
@@ -155,12 +156,14 @@ public class ReferenceResolver {
      * @param resources      newly fetched resources to put into the patient bundles
      * @param refToPatHelper tells by which patients the resources is references
      * @param batch          the batch containing the patient bundles and core bundle to put cache the resources in
+     * @param groupMap       attribute-group definitions, to classify the resources against
      * @return the unchanged resources for further processing
      */
     private List<Resource> cacheNewResourcesFromPatient(
             List<Resource> resources,
             Map<ReferenceWrapper, String> refToPatHelper,
-            PatientBatchWithConsent batch
+            PatientBatchWithConsent batch,
+            Map<String, AnnotatedAttributeGroup> groupMap
     ) {
         // Build ref -> patientId map once (if ref belongs to exactly one patient)
         Map<ExtractionId, String> refToPatient = refToPatHelper.entrySet().stream()
@@ -180,7 +183,8 @@ public class ReferenceResolver {
                         batch.bundles().get(patID),
                         batch.coreBundle(),
                         batch.applyConsent(),
-                        resource
+                        resource,
+                        groupMap
                 );
             }
         });
@@ -263,8 +267,9 @@ public class ReferenceResolver {
         return notLoaded;
     }
 
-    private List<Resource> cacheNewCoreResources(List<Resource> fetchedResources, ResourceBundle coreBundle) {
-        fetchedResources.forEach(r -> bundleLoader.cacheSearchResults(null, coreBundle, false, r));
+    private List<Resource> cacheNewCoreResources(List<Resource> fetchedResources, ResourceBundle coreBundle,
+                                                 Map<String, AnnotatedAttributeGroup> groupMap) {
+        fetchedResources.forEach(r -> bundleLoader.cacheSearchResults(null, coreBundle, false, r, groupMap));
         return fetchedResources;
     }
 
@@ -394,7 +399,7 @@ public class ReferenceResolver {
             var refsToPat = refToPatHelper.get(linkedGroupID);
 
             return bundleLoader.fetchUnknownResources(unknownRefs, linkedGroupID, groupMap)
-                    .map(fetchedResources -> cacheNewResourcesFromPatient(fetchedResources, refsToPat, batch))
+                    .map(fetchedResources -> cacheNewResourcesFromPatient(fetchedResources, refsToPat, batch, groupMap))
                     .map(fetchedResources -> setUnloadedAsInvalid(fetchedResources, refsToPat, unknownRefs, linkedGroupID, batch))
                     .doOnNext(this::logMissingRefs);
         }).thenMany(
@@ -466,12 +471,11 @@ public class ReferenceResolver {
         }
         Optional<String> patId = (patientBundle != null) ? Optional.of(patientBundle.patientId()) : Optional.empty();
 
-        Optional<Resource> resource = isPatientResource
-                ? patientBundle.get(resourceGroup.resourceId())
-                : coreBundle.get(resourceGroup.resourceId());
+        ResourceBundle holder = isPatientResource ? patientBundle.bundle() : coreBundle;
+        Optional<StoredResource> resource = holder.get(resourceGroup.resourceId());
 
-        return resource.map(value ->
-                        extractReferences(resourceGroup, value, groupMap, processingBundle, batchExclusions, patId))
+        return resource.map(stored ->
+                        extractReferences(resourceGroup, stored, holder, groupMap, processingBundle, batchExclusions, patId))
                 .orElseGet(() ->
                         handleMissingResource(resourceGroup, processingBundle));
     }
@@ -497,25 +501,27 @@ public class ReferenceResolver {
 
     private Map.Entry<ResourceGroup, List<ReferenceWrapper>> extractReferences(
             ResourceGroup resourceGroup,
-            Resource resource,
+            StoredResource resource,
+            ResourceBundle holder,
             Map<String, AnnotatedAttributeGroup> groupMap,
             ResourceBundle processingBundle,
             BatchExclusions batchExclusions,
             Optional<String> patId) {
 
-        try {
-            List<ReferenceWrapper> extracted = referenceExtractor.extract(resource, groupMap, resourceGroup.groupId());
-            return Map.entry(resourceGroup, extracted);
-        } catch (MustHaveViolatedException.AttributeViolated e) {
-            processingBundle.addResourceGroupValidity(resourceGroup, false);
-            AnnotatedAttributeGroup group = groupMap.get(resourceGroup.groupId());
-            if (group != null) {
-                patId.ifPresentOrElse(
-                        pat -> batchExclusions.addMustHaveExclusion(resourceGroup.groupId(), resourceGroup.resourceId().toRelativeUrl(), e.getAttributeRef(), pat),
-                        () -> batchExclusions.addMustHaveExclusionCore(resourceGroup.groupId(), resourceGroup.resourceId().toRelativeUrl(), e.getAttributeRef()));
-            }
-            return Map.entry(resourceGroup, Collections.emptyList());
+        ResourceClassification.Group classified =
+                classifier.classification(holder, resourceGroup.resourceId(), resource, groupMap).group(resourceGroup.groupId());
+        if (classified.violatedReferenceAttribute().isEmpty()) {
+            return Map.entry(resourceGroup, classified.references());
         }
+        String attributeRef = classified.violatedReferenceAttribute().get();
+        processingBundle.addResourceGroupValidity(resourceGroup, false);
+        AnnotatedAttributeGroup group = groupMap.get(resourceGroup.groupId());
+        if (group != null) {
+            patId.ifPresentOrElse(
+                    pat -> batchExclusions.addMustHaveExclusion(resourceGroup.groupId(), resourceGroup.resourceId().toRelativeUrl(), attributeRef, pat),
+                    () -> batchExclusions.addMustHaveExclusionCore(resourceGroup.groupId(), resourceGroup.resourceId().toRelativeUrl(), attributeRef));
+        }
+        return Map.entry(resourceGroup, Collections.emptyList());
     }
 
     /**

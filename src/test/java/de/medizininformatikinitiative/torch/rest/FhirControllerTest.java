@@ -84,7 +84,7 @@ class FhirControllerTest {
             true,
             false,
             true, // enableEncounterShift
-            7 // encounterShiftMaxDays
+            7, null // encounterShiftMaxDays
     );
 
     WebTestClient client;

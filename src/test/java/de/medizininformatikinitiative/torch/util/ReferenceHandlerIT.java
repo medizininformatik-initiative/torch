@@ -101,7 +101,7 @@ class ReferenceHandlerIT {
     public static final ExtractionId REFERENCE_MEDICATION = ExtractionId.fromRelativeUrl("Medication/testMedication");
 
     @Autowired
-    private ProfileMustHaveChecker profileMustHaveChecker;
+    private ResourceClassifier classifier;
 
 
     private ReferenceHandler referenceHandler;
@@ -136,7 +136,7 @@ class ReferenceHandlerIT {
         organization.setId("evilInc");
 
 
-        this.referenceHandler = new ReferenceHandler(profileMustHaveChecker);
+        this.referenceHandler = new ReferenceHandler(classifier);
         this.parser = FhirContext.forR4().newJsonParser();
     }
 

@@ -1,5 +1,6 @@
 package de.medizininformatikinitiative.torch.config;
 
+import de.medizininformatikinitiative.torch.model.management.ResourceStorage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -51,5 +52,16 @@ class EnvironmentVariableBindingTest {
     @Test
     void encounterShiftMaxDaysDefaultsToSevenDays() throws IOException {
         assertThat(bindWith(Map.of()).encounterShiftMaxDays()).isEqualTo(7);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"TORCH_RESOURCE_STORAGE", "TORCH_RESOURCESTORAGE"})
+    void resourceStorageCanBeSet(String variable) throws IOException {
+        assertThat(bindWith(Map.of(variable, "compressed")).resourceStorage()).isEqualTo(ResourceStorage.COMPRESSED);
+    }
+
+    @Test
+    void resourceStorageDefaultsToLive() throws IOException {
+        assertThat(bindWith(Map.of()).resourceStorage()).isEqualTo(ResourceStorage.LIVE);
     }
 }

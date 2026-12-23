@@ -1,7 +1,6 @@
 package de.medizininformatikinitiative.torch.util;
 
 import ca.uhn.fhir.context.FhirContext;
-import ca.uhn.fhir.fhirpath.IFhirPath;
 import de.medizininformatikinitiative.torch.diagnostics.MustHaveEvaluation;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttribute;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttributeGroup;
@@ -12,28 +11,31 @@ import org.hl7.fhir.r4.model.Resource;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Component
 public class ProfileMustHaveChecker {
 
-    private final ThreadLocal<IFhirPath> fhirPathEngine;
+    private final CachingFhirPath fhirPath;
 
     public ProfileMustHaveChecker(FhirContext ctx) {
-        this.fhirPathEngine = FhirPathEngines.threadLocal(ctx);
-    }
-
-    public boolean fulfilled(Resource src, AnnotatedAttributeGroup group) {
-        return evaluateFirst(src, group).fulfilled();
+        this.fhirPath = new CachingFhirPath(ctx);
     }
 
     public MustHaveEvaluation evaluateFirst(Resource src, AnnotatedAttributeGroup group) {
+        if (src == null) return new MustHaveEvaluation.NotApplicable();
+        return evaluateFirst(src, group, profiles(src));
+    }
+
+    /**
+     * Like {@link #evaluateFirst(Resource, AnnotatedAttributeGroup)}, for evaluating one resource against many groups.
+     *
+     * @param profiles the {@link #profiles(Resource) profiles} of {@code src}
+     */
+    public MustHaveEvaluation evaluateFirst(Resource src, AnnotatedAttributeGroup group, Set<String> profiles) {
         if (group == null || src == null) return new MustHaveEvaluation.NotApplicable();
         if (!(src instanceof DomainResource resource)) return new MustHaveEvaluation.NotApplicable();
-
-        List<String> profiles = src.getMeta().getProfile().stream()
-                .map(CanonicalType::getValue)
-                .map(ResourceUtils::stripVersion)
-                .toList();
 
         boolean inScope =
                 resource.getResourceType().toString().equals("Patient")
@@ -54,9 +56,19 @@ public class ProfileMustHaveChecker {
     }
 
 
+    /**
+     * Returns the {@code meta.profile} values of {@code src} without version, which decide the groups it is in scope of.
+     */
+    public static Set<String> profiles(Resource src) {
+        return src.getMeta().getProfile().stream()
+                .map(CanonicalType::getValue)
+                .map(ResourceUtils::stripVersion)
+                .collect(Collectors.toSet());
+    }
+
     public Boolean fulfilled(DomainResource src, AnnotatedAttribute attribute) {
         List<Base> elements;
-        elements = fhirPathEngine.get().evaluate(src, attribute.fhirPath(), Base.class);
+        elements = fhirPath.evaluate(src, attribute.fhirPath());
         return !elements.isEmpty();
     }
 }

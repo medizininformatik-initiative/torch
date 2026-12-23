@@ -1,7 +1,6 @@
 package de.medizininformatikinitiative.torch.util;
 
 import ca.uhn.fhir.context.FhirContext;
-import ca.uhn.fhir.fhirpath.IFhirPath;
 import de.medizininformatikinitiative.torch.model.management.CopyTreeNode;
 import org.hl7.fhir.r4.model.Base;
 import org.springframework.stereotype.Component;
@@ -19,7 +18,7 @@ import java.util.stream.Collectors;
 @Component
 public class ElementCopier {
 
-    private final ThreadLocal<IFhirPath> fhirPathEngine;
+    private final CachingFhirPath fhirPath;
 
 
     /**
@@ -28,7 +27,7 @@ public class ElementCopier {
      * @param ctx the FHIRContext to use for creating the FhirPathEngine
      */
     public ElementCopier(FhirContext ctx) {
-        this.fhirPathEngine = FhirPathEngines.threadLocal(ctx);
+        this.fhirPath = new CachingFhirPath(ctx);
     }
 
 
@@ -49,7 +48,7 @@ public class ElementCopier {
             for (var child : entry.getValue()) {
 
                 // Evaluate the elements in the source resource for this subpath
-                List<Base> elements = fhirPathEngine.get().evaluate(src, child.fhirPath(), Base.class);
+                List<Base> elements = fhirPath.evaluate(src, child.fhirPath());
                 if (elements.isEmpty()) continue;
 
 

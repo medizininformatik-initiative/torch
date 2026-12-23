@@ -22,6 +22,7 @@ import de.medizininformatikinitiative.torch.management.PatientLinkResolver;
 import de.medizininformatikinitiative.torch.management.StructureDefinitionHandler;
 import de.medizininformatikinitiative.torch.model.consent.ConsentCodeConfig;
 import de.medizininformatikinitiative.torch.model.consent.ProspectiveEntry;
+import de.medizininformatikinitiative.torch.model.management.ResourceStorage;
 import de.medizininformatikinitiative.torch.model.mapping.DseMappingTreeBase;
 import de.medizininformatikinitiative.torch.model.mapping.DseTreeRoot;
 import de.medizininformatikinitiative.torch.service.CohortQueryService;
@@ -30,6 +31,7 @@ import de.medizininformatikinitiative.torch.service.ExtractDataService;
 import de.medizininformatikinitiative.torch.service.JobPersistenceService;
 import de.medizininformatikinitiative.torch.service.PatientBatchToCoreBundleWriter;
 import de.medizininformatikinitiative.torch.service.ReferenceBundleLoader;
+import de.medizininformatikinitiative.torch.util.ResourceClassifier;
 import de.medizininformatikinitiative.torch.util.ResourceReader;
 import de.medizininformatikinitiative.torch.util.ResultFileManager;
 import de.numcodex.sq2cql.Translator;
@@ -253,12 +255,20 @@ public class BaseConfig {
     // ----------------------------------------------------------------------
 
     @Bean
+    public ResourceStorage resourceStorage(TorchProperties torchProperties) {
+        return torchProperties.resourceStorage();
+    }
+
+    @Bean
     public ReferenceBundleLoader referenceBundleLoader(CompartmentManager manager,
                                                        DataStore dataStore,
                                                        ConsentValidator validator,
                                                        FhirProperties torchProperties,
-                                                       DseMappingTreeBase dseMappingTreeBase) {
-        return new ReferenceBundleLoader(manager, dataStore, validator, torchProperties.page().count(), dseMappingTreeBase);
+                                                       DseMappingTreeBase dseMappingTreeBase,
+                                                       ResourceClassifier classifier,
+                                                       ResourceStorage storage) {
+        return new ReferenceBundleLoader(manager, dataStore, validator, torchProperties.page().count(), dseMappingTreeBase,
+                classifier, storage);
     }
 
     // ----------------------------------------------------------------------

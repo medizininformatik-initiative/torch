@@ -1,5 +1,7 @@
 package de.medizininformatikinitiative.torch;
 
+import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttributeGroup;
+import java.util.stream.Collectors;
 import ca.uhn.fhir.context.FhirContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.type.TypeFactory;
@@ -181,6 +183,7 @@ class FhirControllerIT {
             Mono<PatientBatchWithConsent> collectedResourcesMono =
                     transformer.directLoadPatientCompartment(
                             annotatedCrtdl.dataExtraction().attributeGroups(),
+                            byId(annotatedCrtdl.dataExtraction().attributeGroups()),
                             patients
                     );
 
@@ -205,6 +208,7 @@ class FhirControllerIT {
             Mono<ResourceBundle> collectedResourcesMono =
                     transformer.processCoreAttributeGroups(
                             annotatedCrtdl.dataExtraction().attributeGroups(),
+                            byId(annotatedCrtdl.dataExtraction().attributeGroups()),
                             new ResourceBundle(), BatchExclusions.empty()
                     );
 
@@ -237,7 +241,8 @@ class FhirControllerIT {
         AnnotatedCrtdl annotatedCrtdl = validatorService.validateAndAnnotate(crtdl);
 
         PatientBatchWithConsent result = transformer.directLoadPatientCompartment(
-                annotatedCrtdl.dataExtraction().attributeGroups(), batch
+                annotatedCrtdl.dataExtraction().attributeGroups(),
+                byId(annotatedCrtdl.dataExtraction().attributeGroups()), batch
         ).block();
 
         assertThat(result).isNotNull();
@@ -249,13 +254,13 @@ class FhirControllerIT {
 
         var extractedConsent = patientBundle.get(new ExtractionId("Consent", "mii-exa-test-data-patient-1-consent-1"));
         assertThat(extractedConsent).isPresent();
-        var consent = (org.hl7.fhir.r4.model.Consent) extractedConsent.get();
+        var consent = (org.hl7.fhir.r4.model.Consent) extractedConsent.get().resource();
         assertThat(consent.getIdElement().getIdPart()).isEqualTo("mii-exa-test-data-patient-1-consent-1");
         assertThat(consent.getStatus()).isEqualTo(org.hl7.fhir.r4.model.Consent.ConsentState.ACTIVE);
 
         var extractedPatient = patientBundle.get(new ExtractionId("Patient", "mii-exa-test-data-patient-1"));
         assertThat(extractedPatient).isPresent();
-        var patient = (org.hl7.fhir.r4.model.Patient) extractedPatient.get();
+        var patient = (org.hl7.fhir.r4.model.Patient) extractedPatient.get().resource();
         assertThat(patient.getIdElement().getIdPart()).isEqualTo("mii-exa-test-data-patient-1");
         assertThat(patient.getGender()).isEqualTo(org.hl7.fhir.r4.model.Enumerations.AdministrativeGender.MALE);
     }
@@ -579,5 +584,9 @@ class FhirControllerIT {
                     "x".repeat(Math.max(0, sizeInBytes)) +
                     "\"}]}";
         }
+    }
+
+    private static Map<String, AnnotatedAttributeGroup> byId(List<AnnotatedAttributeGroup> groups) {
+        return groups.stream().collect(Collectors.toMap(AnnotatedAttributeGroup::id, g -> g));
     }
 }

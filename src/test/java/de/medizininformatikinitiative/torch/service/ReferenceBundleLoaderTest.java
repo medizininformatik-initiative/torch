@@ -1,6 +1,11 @@
 package de.medizininformatikinitiative.torch.service;
 
 
+import org.hl7.fhir.r4.model.Reference;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import de.medizininformatikinitiative.torch.model.management.ResourceStorage;
+import ca.uhn.fhir.context.FhirContext;
 import de.medizininformatikinitiative.torch.consent.ConsentValidator;
 import de.medizininformatikinitiative.torch.exceptions.ConsentViolatedException;
 import de.medizininformatikinitiative.torch.management.CompartmentManager;
@@ -11,6 +16,9 @@ import de.medizininformatikinitiative.torch.model.management.PatientResourceBund
 import de.medizininformatikinitiative.torch.model.management.ReferenceWrapper;
 import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
 import de.medizininformatikinitiative.torch.model.mapping.DseMappingTreeBase;
+import de.medizininformatikinitiative.torch.util.ProfileMustHaveChecker;
+import de.medizininformatikinitiative.torch.util.ReferenceExtractor;
+import de.medizininformatikinitiative.torch.util.ResourceClassifier;
 import org.hl7.fhir.r4.model.Observation;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Resource;
@@ -49,6 +57,17 @@ class ReferenceBundleLoaderTest {
     private ConsentValidator consentValidator;
     private ReferenceBundleLoader referenceBundleLoader;
 
+    private static final FhirContext CTX = FhirContext.forR4();
+    private static final String OBS_PROFILE = "http://example.org/Observation";
+    private static final Map<String, AnnotatedAttributeGroup> GROUP_MAP = Map.of("obsGroup",
+            new AnnotatedAttributeGroup("obsGroup", "Observation", OBS_PROFILE, List.of(), List.of()));
+    private static final Map<String, AnnotatedAttributeGroup> FOCUS_GROUP_MAP = Map.of("focusGroup",
+            new AnnotatedAttributeGroup("focusGroup", "Observation", OBS_PROFILE,
+                    List.of(new AnnotatedAttribute("Observation.focus", "Observation.focus", false, List.of("conditionGroup"))),
+                    List.of()));
+    private final ResourceClassifier classifier =
+            new ResourceClassifier(new ProfileMustHaveChecker(CTX), new ReferenceExtractor(CTX));
+
     AnnotatedAttribute referenceAttribute = new AnnotatedAttribute("Encounter.evidence", "Encounter.evidence", true, List.of("Medication1"));
     ReferenceWrapper referenceWrapper;
     DseMappingTreeBase mappingTree = null;
@@ -56,7 +75,7 @@ class ReferenceBundleLoaderTest {
 
     @BeforeEach
     void setup() {
-        referenceBundleLoader = new ReferenceBundleLoader(compartmentManager, dataStore, consentValidator, pageCount, mappingTree);
+        referenceBundleLoader = new ReferenceBundleLoader(compartmentManager, dataStore, consentValidator, pageCount, mappingTree, classifier, ResourceStorage.LIVE);
         referenceWrapper = new ReferenceWrapper(referenceAttribute, List.of(OBSERVATION_REF), "Encounter1", ExtractionId.fromRelativeUrl("Encounter/123"));
     }
 
@@ -95,7 +114,7 @@ class ReferenceBundleLoaderTest {
 
     @Test
     void maxInFlightIsOne() {
-        referenceBundleLoader = new ReferenceBundleLoader(compartmentManager, dataStore, consentValidator, 1, mappingTree);
+        referenceBundleLoader = new ReferenceBundleLoader(compartmentManager, dataStore, consentValidator, 1, mappingTree, classifier, ResourceStorage.LIVE);
         AnnotatedAttributeGroup mockGroup = mock(AnnotatedAttributeGroup.class);
         when(mockGroup.resourceType()).thenReturn("Patient");
         when(mockGroup.queries(any(), any())).thenReturn(List.of());
@@ -141,7 +160,7 @@ class ReferenceBundleLoaderTest {
 
             when(compartmentManager.isInCompartment(any(ExtractionId.class))).thenReturn(true);
 
-            assertThatCode(() -> referenceBundleLoader.cacheSearchResults(null, coreBundle, false, patient))
+            assertThatCode(() -> referenceBundleLoader.cacheSearchResults(null, coreBundle, false, patient, GROUP_MAP))
                     .doesNotThrowAnyException();
             assertThat(coreBundle.contains(ExtractionId.fromRelativeUrl("Patient/42"))).isTrue();
         }
@@ -182,12 +201,15 @@ class ReferenceBundleLoaderTest {
         void coreResource_cachedInCoreBundle() {
             var obs = new Observation();
             obs.setId("Observation/obs1");
+            obs.getMeta().addProfile(OBS_PROFILE);
             var coreBundle = new ResourceBundle();
             when(compartmentManager.isInCompartment(any(ExtractionId.class))).thenReturn(false);
 
-            referenceBundleLoader.cacheSearchResults(null, coreBundle, false, obs);
+            referenceBundleLoader.cacheSearchResults(null, coreBundle, false, obs, GROUP_MAP);
 
             assertThat(coreBundle.get(ExtractionId.fromRelativeUrl("Observation/obs1"))).isPresent();
+            assertThat(coreBundle.classifications().get(ExtractionId.fromRelativeUrl("Observation/obs1")).group("obsGroup")
+                    .mustHave().fulfilled()).isTrue();
         }
 
         @Test
@@ -198,9 +220,36 @@ class ReferenceBundleLoaderTest {
             var coreBundle = new ResourceBundle();
             when(compartmentManager.isInCompartment(any(ExtractionId.class))).thenReturn(true);
 
-            referenceBundleLoader.cacheSearchResults(patientBundle, coreBundle, false, patient);
+            referenceBundleLoader.cacheSearchResults(patientBundle, coreBundle, false, patient, GROUP_MAP);
 
             assertThat(patientBundle.bundle().get(ExtractionId.fromRelativeUrl("Patient/p1"))).isPresent();
+            assertThat(patientBundle.bundle().classifications()).containsKey(ExtractionId.fromRelativeUrl("Patient/p1"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void refetchedResource_replacesClassification(boolean isPatientResource) {
+            var patientBundle = new PatientResourceBundle("p1");
+            var coreBundle = new ResourceBundle();
+            var holder = isPatientResource ? patientBundle.bundle() : coreBundle;
+            when(compartmentManager.isInCompartment(any(ExtractionId.class))).thenReturn(isPatientResource);
+
+            referenceBundleLoader.cacheSearchResults(patientBundle, coreBundle, false, focusing("Condition/first"), FOCUS_GROUP_MAP);
+            referenceBundleLoader.cacheSearchResults(patientBundle, coreBundle, false, focusing("Condition/second"), FOCUS_GROUP_MAP);
+
+            var references = holder.classifications().get(ExtractionId.fromRelativeUrl("Observation/obs1"))
+                    .group("focusGroup").references();
+            assertThat(references).singleElement()
+                    .satisfies(wrapper -> assertThat(wrapper.references())
+                            .containsExactly(ExtractionId.fromRelativeUrl("Condition/second")));
+        }
+
+        private static Observation focusing(String reference) {
+            var obs = new Observation();
+            obs.setId("Observation/obs1");
+            obs.getMeta().addProfile(OBS_PROFILE);
+            obs.addFocus(new Reference(reference));
+            return obs;
         }
 
         @Test
@@ -213,10 +262,11 @@ class ReferenceBundleLoaderTest {
             doThrow(new ConsentViolatedException("consent violated"))
                     .when(consentValidator).checkPatientIdAndConsent(any(), any(Boolean.class), any());
 
-            referenceBundleLoader.cacheSearchResults(patientBundle, coreBundle, true, patient);
+            referenceBundleLoader.cacheSearchResults(patientBundle, coreBundle, true, patient, GROUP_MAP);
 
             var cached = patientBundle.bundle().get(ExtractionId.fromRelativeUrl("Patient/p1"));
             assertThat(cached).isNotNull().isEmpty();
+            assertThat(patientBundle.bundle().classifications()).isEmpty();
         }
     }
 }

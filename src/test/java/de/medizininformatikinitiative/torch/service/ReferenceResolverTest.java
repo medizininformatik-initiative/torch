@@ -1,9 +1,9 @@
 package de.medizininformatikinitiative.torch.service;
 
+import de.medizininformatikinitiative.torch.diagnostics.MustHaveEvaluation;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.BatchExclusions;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.ResourceExclusionEvent;
 import de.medizininformatikinitiative.torch.diagnostics.exclusions.ResourceExclusionReason;
-import de.medizininformatikinitiative.torch.exceptions.MustHaveViolatedException;
 import de.medizininformatikinitiative.torch.management.CompartmentManager;
 import de.medizininformatikinitiative.torch.model.consent.PatientBatchWithConsent;
 import de.medizininformatikinitiative.torch.model.crtdl.annotated.AnnotatedAttribute;
@@ -12,8 +12,9 @@ import de.medizininformatikinitiative.torch.model.extraction.ExtractionId;
 import de.medizininformatikinitiative.torch.model.management.PatientResourceBundle;
 import de.medizininformatikinitiative.torch.model.management.ReferenceWrapper;
 import de.medizininformatikinitiative.torch.model.management.ResourceBundle;
+import de.medizininformatikinitiative.torch.model.management.ResourceClassification;
 import de.medizininformatikinitiative.torch.model.management.ResourceGroup;
-import de.medizininformatikinitiative.torch.util.ReferenceExtractor;
+import de.medizininformatikinitiative.torch.util.ResourceClassifier;
 import de.medizininformatikinitiative.torch.util.ReferenceHandler;
 import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Observation;
@@ -29,6 +30,7 @@ import reactor.test.StepVerifier;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -51,11 +53,21 @@ class ReferenceResolverTest {
     @Mock
     ReferenceHandler referenceHandler;
     @Mock
-    ReferenceExtractor referenceExtractor;
+    ResourceClassifier classifier;
     @Mock
     ReferenceBundleLoader bundleLoader;
 
     ReferenceResolver resolver;
+
+    static ResourceClassification classified(List<ReferenceWrapper> references) {
+        return new ResourceClassification(Map.of(GROUP_ID,
+                new ResourceClassification.Group(new MustHaveEvaluation.Fulfilled(), references, Optional.empty())));
+    }
+
+    static ResourceClassification violated(String attributeRef) {
+        return new ResourceClassification(Map.of(GROUP_ID,
+                new ResourceClassification.Group(new MustHaveEvaluation.Fulfilled(), List.of(), Optional.of(attributeRef))));
+    }
 
     static final String GROUP_ID = "obs-group";
     static final ExtractionId OBS_ID = new ExtractionId("Observation", "obs-1");
@@ -63,7 +75,7 @@ class ReferenceResolverTest {
 
     @BeforeEach
     void setUp() {
-        resolver = new ReferenceResolver(compartmentManager, referenceHandler, referenceExtractor, bundleLoader);
+        resolver = new ReferenceResolver(compartmentManager, referenceHandler, classifier, bundleLoader);
     }
 
     // -------------------------------------------------------------------------
@@ -109,6 +121,42 @@ class ReferenceResolverTest {
         }
 
         @Test
+        void mustHaveViolatedInPatientResource_recordsPatientExclusion() {
+            var prb = new PatientResourceBundle("p1");
+            prb.bundle().put(new Observation().setId("obs-1"));
+            var exclusions = BatchExclusions.empty();
+            var rg = new ResourceGroup(OBS_ID, GROUP_ID);
+            AnnotatedAttributeGroup group = new AnnotatedAttributeGroup(GROUP_ID, "Observation",
+                    "http://example.org/Profile", List.of(), List.of());
+            when(compartmentManager.isInCompartment(rg)).thenReturn(true);
+            when(classifier.classification(any(), any(), any(), anyMap())).thenReturn(violated("attribute.ref.64715"));
+
+            var result = resolver.loadReferencesByResourceGroup(
+                    Set.of(rg), prb, new ResourceBundle(), Map.of(GROUP_ID, group), exclusions);
+
+            assertThat(result).isEmpty();
+            assertThat(prb.bundle().isValidResourceGroup(rg)).isFalse();
+            assertThat(exclusions.getResourceExclusions()).containsExactly(new ResourceExclusionEvent(ResourceExclusionReason.MUST_HAVE, GROUP_ID, OBS_ID.toRelativeUrl(), "p1",
+                    "attribute.ref.64715", ""));
+        }
+
+        @Test
+        void mustHaveViolatedInUnknownGroup_marksInvalidWithoutDiagnostics() {
+            var coreBundle = new ResourceBundle();
+            coreBundle.put(new Observation().setId("obs-1"));
+            var exclusions = BatchExclusions.empty();
+            var rg = new ResourceGroup(OBS_ID, GROUP_ID);
+            when(compartmentManager.isInCompartment(rg)).thenReturn(false);
+            when(classifier.classification(any(), any(), any(), anyMap())).thenReturn(violated("attribute.ref.64715"));
+
+            var result = resolver.loadReferencesByResourceGroup(Set.of(rg), null, coreBundle, Map.of(), exclusions);
+
+            assertThat(result).isEmpty();
+            assertThat(coreBundle.isValidResourceGroup(rg)).isFalse();
+            assertThat(exclusions.getResourceExclusions()).isEmpty();
+        }
+
+        @Test
         void mustHaveViolated_marksInvalidAndRecordsDiagnostics() throws Exception {
             var obs = (Observation) new Observation().setId("obs-1");
             var coreBundle = new ResourceBundle();
@@ -118,8 +166,7 @@ class ReferenceResolverTest {
             AnnotatedAttributeGroup group = new AnnotatedAttributeGroup(GROUP_ID, "Observation",
                     "http://example.org/Profile", List.of(), List.of());
             when(compartmentManager.isInCompartment(rg)).thenReturn(false);
-            when(referenceExtractor.extract(any(), anyMap(), anyString()))
-                    .thenThrow(new MustHaveViolatedException.AttributeViolated("must-have violated", "attribute.ref.64715"));
+            when(classifier.classification(any(), any(), any(), anyMap())).thenReturn(violated("attribute.ref.64715"));
 
             var result = resolver.loadReferencesByResourceGroup(
                     Set.of(rg), null, coreBundle, Map.of(GROUP_ID, group), exclusions);
@@ -159,7 +206,7 @@ class ReferenceResolverTest {
             coreBundle.put(obs);
             coreBundle.addResourceGroupValidity(new ResourceGroup(OBS_ID, GROUP_ID), true);
             when(compartmentManager.isInCompartment(any(ResourceGroup.class))).thenReturn(false);
-            when(referenceExtractor.extract(any(), anyMap(), anyString())).thenReturn(List.of());
+            when(classifier.classification(any(), any(), any(), anyMap())).thenReturn(classified(List.of()));
 
             var result = resolver.resolveCoreBundle(coreBundle, Map.of(), BatchExclusions.empty()).block();
 
@@ -195,7 +242,7 @@ class ReferenceResolverTest {
             coreBundle.put(obs);
             var rg = new ResourceGroup(OBS_ID, GROUP_ID);
             when(compartmentManager.isInCompartment(rg)).thenReturn(false);
-            when(referenceExtractor.extract(any(), anyMap(), anyString())).thenReturn(List.of());
+            when(classifier.classification(any(), any(), any(), anyMap())).thenReturn(classified(List.of()));
 
             StepVerifier.create(resolver.resolveUnknownCoreRefs(Set.of(rg), coreBundle, Map.of(), BatchExclusions.empty()))
                     .verifyComplete();
@@ -214,7 +261,7 @@ class ReferenceResolverTest {
             var attr = new AnnotatedAttribute("Encounter.diagnosis.condition", "Encounter.diagnosis.condition", false,
                     List.of("procGroup", "condGroup"));
             var wrapper = new ReferenceWrapper(attr, List.of(COND_ID), GROUP_ID, OBS_ID);
-            when(referenceExtractor.extract(any(), anyMap(), anyString())).thenReturn(List.of(wrapper));
+            when(classifier.classification(any(), any(), any(), anyMap())).thenReturn(classified(List.of(wrapper)));
 
             var procGroup = new AnnotatedAttributeGroup("procGroup", "Procedure", "http://example.org/Procedure", List.of(), List.of());
             var condGroup = new AnnotatedAttributeGroup("condGroup", "Condition", "http://example.org/Condition", List.of(), List.of());
@@ -267,7 +314,7 @@ class ReferenceResolverTest {
             var attr = new AnnotatedAttribute("Encounter.diagnosis.condition", "Encounter.diagnosis.condition", false,
                     List.of("procGroup", "condGroup"));
             var wrapper = new ReferenceWrapper(attr, List.of(COND_ID), GROUP_ID, encId);
-            when(referenceExtractor.extract(any(), anyMap(), anyString())).thenReturn(List.of(wrapper));
+            when(classifier.classification(any(), any(), any(), anyMap())).thenReturn(classified(List.of(wrapper)));
 
             var procGroup = new AnnotatedAttributeGroup("procGroup", "Procedure", "http://example.org/Procedure", List.of(), List.of());
             var condGroup = new AnnotatedAttributeGroup("condGroup", "Condition", "http://example.org/Condition", List.of(), List.of());

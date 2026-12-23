@@ -35,7 +35,7 @@ public class TorchPropertiesTest {
                     false, // useCql=false
                     false,
                     true, // enableEncounterShift
-                    7 // encounterShiftMaxDays
+                    7, null // encounterShiftMaxDays
             )).isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("When useCql is false, flare.url must be a non-empty string");
         }
@@ -61,7 +61,7 @@ public class TorchPropertiesTest {
                     false,
                     false,
                     true, // enableEncounterShift
-                    7 // encounterShiftMaxDays
+                    7, null // encounterShiftMaxDays
             )).isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("When useCql is false, flare.url must be a non-empty string");
         }
@@ -87,7 +87,7 @@ public class TorchPropertiesTest {
                     false,
                     false,
                     true, // enableEncounterShift
-                    7 // encounterShiftMaxDays
+                    7, null // encounterShiftMaxDays
             )).isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("When useCql is false, flare.url must be a non-empty string");
         }
@@ -113,7 +113,7 @@ public class TorchPropertiesTest {
                     false,
                     false,
                     true, // enableEncounterShift
-                    7 // encounterShiftMaxDays
+                    7, null // encounterShiftMaxDays
             )).doesNotThrowAnyException();
         }
 
@@ -138,7 +138,7 @@ public class TorchPropertiesTest {
                     true,
                     false,
                     true, // enableEncounterShift
-                    7 // encounterShiftMaxDays
+                    7, null // encounterShiftMaxDays
             )).doesNotThrowAnyException();
         }
 

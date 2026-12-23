@@ -15,11 +15,11 @@ Detailed reference. Read when working on the request lifecycle, extraction pipel
 For each patient batch, the reactive pipeline runs:
 1. **Consent resolution** — `ConsentHandler` computes per-patient consent periods; patients without a valid period are filtered out (skips batch if none consent). Skipped when `torch.disableConsentCalculation` is set or the CRTDL has no consent codes; all patients are then treated as fully consented.
 2. **Inclusion consent check** — if `torch.inclusion-consent-check.enabled` is set and consent is resolved, `InclusionConsentChecker` removes patients whose inclusion criteria are only met by resources outside their consent periods, counting the job's translated inclusion queries per patient on the FHIR server (skips batch if no patient remains). Own stage `INCLUSION_CONSENT`.
-3. **Patient compartment load** — `DirectResourceLoader` fetches resources directly from FHIR.
-4. **Reference resolution** — `ReferenceResolver` resolves cross-resource references.
+3. **Patient compartment load** — `DirectResourceLoader` fetches resources directly from FHIR. `ResourceClassifier` classifies each loaded resource once, here and when reference resolution loads it: the must-have outcome and the extracted references for every attribute group the resource is in scope of. The resource is then held as `torch.resourceStorage` says: as parsed object, JSON or compressed JSON.
+4. **Reference resolution** — `ReferenceResolver` resolves cross-resource references from these classifications instead of the resource content.
 5. **Cascading delete** — `CascadingDelete` removes resources whose must-have constraints are violated.
 6. **Post-cascade must-have check** — removes patients whose direct-load groups have unmet must-haves.
-7. **Copy + Redact** — `BatchCopierRedacter` applies StructureDefinition-driven attribute filters.
+7. **Copy + Redact** — `BatchCopierRedacter` parses each held resource again if needed and applies StructureDefinition-driven attribute filters.
 8. **Write NDJSON** — `ResultFileManager` persists per-batch and core output files.
 
 Steps 7 and 8 run per patient: each patient is transformed, appended to the batch's `.tmp` file and its loaded resources are released before the next one starts. The file is moved into place after the last patient and deleted on any error, so a failed batch leaves no partial output. The `COPY_REDACT` timing sums the transformation only, not the writing.

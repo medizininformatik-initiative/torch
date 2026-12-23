@@ -281,6 +281,7 @@ public class ExtractDataService {
         return executeAndMeasureAsync(PipelineStage.DIRECT_LOAD, batch.diagnostics(), () -> directResourceLoader
                 .directLoadPatientCompartment(
                         groupsToProcess.directPatientCompartmentGroups(),
+                        groupsToProcess.allGroups(),
                         batch
                 ))
                 .doOnNext(loadedBatch ->
@@ -380,6 +381,7 @@ public class ExtractDataService {
                 groupMap, diagnostics.batchExclusions(), patient.patientId(), redactionIssues);
         // the batch stays referenced until the pipeline completes, so dropping the patient would not free its resources
         patient.bundle().cache().clear();
+        patient.bundle().classifications().clear();
         // Non-compartment resources are handed off to processCore() via the core bundle and counted there instead,
         // to avoid counting them twice.
         recordResourceInclusions(diagnostics, transformed.resourceInclusionCounts(compartmentManager::isInCompartment));
@@ -404,6 +406,7 @@ public class ExtractDataService {
         return executeAndMeasureAsync(PipelineStage.DIRECT_LOAD, diagnostics, () ->
                 directResourceLoader.processCoreAttributeGroups(
                         groupsToProcess.directNoPatientGroups(),
+                        groupsToProcess.allGroups(),
                         new ResourceBundle(),
                         diagnostics.batchExclusions()
                 ))

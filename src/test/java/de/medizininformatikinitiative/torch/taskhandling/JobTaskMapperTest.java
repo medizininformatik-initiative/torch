@@ -54,7 +54,7 @@ class JobTaskMapperTest {
             true,
             false,
             true, // enableEncounterShift
-            7 // encounterShiftMaxDays
+            7, null // encounterShiftMaxDays
     );
 
     private final ResultFileManager resultFileManager = mock(ResultFileManager.class);
